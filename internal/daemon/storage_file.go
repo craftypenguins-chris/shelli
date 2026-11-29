@@ -127,8 +127,7 @@ func (s *FileStorage) Clear(session string) error {
 	if err != nil {
 		return err
 	}
-	meta.ReadPos = 0
-	meta.Cursors = nil
+	resetCursors(meta)
 	return s.saveMetaLocked(session, meta)
 }
 
@@ -271,4 +270,29 @@ func writePrivateFile(path string, data []byte) error {
 	closeErr := f.Close()
 	if err != nil { return err }
 	return closeErr
+}
+
+func (s *FileStorage) ReadNew(session,cursor string) (CursorRead,error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	meta,err:=s.loadMetaLocked(session)
+	if err!=nil { return CursorRead{},err }
+	f,err:=OpenPrivateFile(s.outputPath(session),os.O_RDONLY)
+	if err!=nil { return CursorRead{},err }
+	defer f.Close()
+	info,err:=f.Stat()
+	if err!=nil { return CursorRead{},err }
+	pos,dropped:=cursorPosition(meta,cursor)
+	pos=max(0,min(pos,info.Size()))
+	if _,err=f.Seek(pos,io.SeekStart); err!=nil { return CursorRead{},err }
+	data,err:=io.ReadAll(f)
+	if err!=nil { return CursorRead{},err }
+	end:=pos+int64(len(data))
+	// Avoid rewriting metadata on every empty poll of a known cursor.
+	_,known:=meta.Cursors[cursor]
+	if len(data)>0 || dropped>0 || (cursor!="" && !known) {
+		advanceCursor(meta,cursor,end)
+		if err:=s.saveMetaLocked(session,meta); err!=nil { return CursorRead{},err }
+	}
+	return CursorRead{Data:data,Position:end,DroppedBytes:dropped},nil
 }
