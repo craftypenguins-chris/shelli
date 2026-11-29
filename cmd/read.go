@@ -89,8 +89,8 @@ func runRead(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--wait and --settle are mutually exclusive")
 	}
 
-	if readCursorFlag != "" && (readSnapshotFlag || readFollowFlag) {
-		return fmt.Errorf("--cursor cannot be combined with --snapshot or --follow")
+	if readCursorFlag != "" && readSnapshotFlag {
+		return fmt.Errorf("--cursor cannot be combined with --snapshot")
 	}
 
 	if readSnapshotFlag {
@@ -114,6 +114,7 @@ func runRead(cmd *cobra.Command, args []string) error {
 
 	var output string
 	var pos int
+	var dropped int64
 	var err error
 
 	headLines := readHeadFlag
@@ -154,11 +155,8 @@ func runRead(cmd *cobra.Command, args []string) error {
 		if readAllFlag || readHeadFlag > 0 || readTailFlag > 0 {
 			mode = daemon.ReadModeAll
 		}
-		if readCursorFlag != "" {
-			output, pos, err = client.ReadWithCursor(name, mode, readCursorFlag, headLines, tailLines)
-		} else {
-			output, pos, err = client.Read(name, mode, headLines, tailLines)
-		}
+		chunk,readErr:=client.ReadChunk(name,mode,readCursorFlag,headLines,tailLines)
+		output,pos,dropped,err=chunk.Output,chunk.Position,chunk.DroppedBytes,readErr
 	}
 
 	if err != nil {
@@ -173,6 +171,7 @@ func runRead(cmd *cobra.Command, args []string) error {
 		out := map[string]interface{}{
 			"output":   output,
 			"position": pos,
+			"dropped_bytes": dropped,
 		}
 		data, err := json.MarshalIndent(out, "", "  ")
 		if err != nil {
@@ -180,6 +179,7 @@ func runRead(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Println(string(data))
 	} else {
+		if dropped>0 { fmt.Fprintf(os.Stderr,"shelli: %d unread history bytes evicted\n",dropped) }
 		fmt.Print(output)
 	}
 
@@ -247,10 +247,12 @@ func runReadFollow(name string) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			output, _, err := client.Read(name, daemon.ReadModeNew, 0, 0)
+			chunk,err := client.ReadChunk(name,daemon.ReadModeNew,readCursorFlag,0,0)
+			output:=chunk.Output
 			if err != nil {
 				return err
 			}
+			if chunk.DroppedBytes>0 { fmt.Fprintf(os.Stderr,"shelli: %d unread history bytes evicted\n",chunk.DroppedBytes) }
 			if output != "" {
 				if readStripAnsiFlag {
 					output = vterm.StripDefault(output)
