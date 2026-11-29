@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/schovi/shelli/internal/daemon"
 	"github.com/spf13/cobra"
@@ -11,6 +12,7 @@ import (
 var enterSudo, enterShell, enterFresh, enterJSON, leaveJSON bool
 var enterDocker string
 var enterTimeout, leaveTimeout int
+var enterTTL, enterIdle time.Duration
 
 var enterCmd = &cobra.Command{
 	Use:"enter <name>",
@@ -27,7 +29,9 @@ var enterCmd = &cobra.Command{
 		client:=daemon.NewClient()
 		if err:=client.EnsureDaemon(); err!=nil { return err }
 		if enterSudo { fmt.Fprintln(cmd.ErrOrStderr(),"Requesting sudo; approve Duo externally if prompted. Shelli does not enter authentication responses.") }
-		status,err:=client.EnterContext(args[0],kind,enterDocker,enterFresh,enterTimeout)
+		for _,d:=range []time.Duration{enterTTL,enterIdle} { if d<0 || d>24*time.Hour || d%time.Second!=0 { return fmt.Errorf("limits must be whole seconds, at most 24h") } }
+		if (cmd.Flags().Changed("ttl") && enterTTL==0) || (cmd.Flags().Changed("idle-timeout") && enterIdle==0) { return fmt.Errorf("explicit privilege limits must be positive") }
+		status,err:=client.EnterContextLimited(args[0],kind,enterDocker,enterFresh,enterTimeout,int(enterTTL/time.Second),int(enterIdle/time.Second))
 		if err!=nil { return err }
 		return printTransition(status,enterJSON)
 	},
@@ -63,6 +67,8 @@ func init() {
 	enterCmd.Flags().StringVar(&enterDocker,"docker","","Enter a running Docker container by name or ID")
 	enterCmd.Flags().BoolVar(&enterShell,"shell",false,"Enter a clean nested Bash with the same identity")
 	enterCmd.Flags().BoolVar(&enterFresh,"fresh-auth",false,"Ask sudo to disregard cached credentials (PAM determines MFA)")
+	enterCmd.Flags().DurationVar(&enterTTL,"ttl",0,"Maximum privilege lifetime (default 30m for sudo/Docker)")
+	enterCmd.Flags().DurationVar(&enterIdle,"idle-timeout",0,"Privilege idle timeout (default 10m for sudo/Docker)")
 	enterCmd.Flags().IntVar(&enterTimeout,"timeout",120,"Maximum seconds for the full transition")
 	enterCmd.Flags().BoolVar(&enterJSON,"json",false,"Output structured context status")
 	leaveCmd.Flags().IntVar(&leaveTimeout,"timeout",30,"Maximum seconds for the full transition")
