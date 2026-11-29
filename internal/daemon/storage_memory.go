@@ -34,11 +34,16 @@ func (s *MemoryStorage) Append(session string, data []byte) error {
 		excess := len(s.outputs[session]) - s.maxOutputSize
 		s.outputs[session] = s.outputs[session][excess:]
 		if meta, ok := s.metas[session]; ok {
-			if meta.ReadPos > 0 {
-				meta.ReadPos = max(0, meta.ReadPos-int64(excess))
-			}
-			for k, v := range meta.Cursors {
-				meta.Cursors[k] = max(0, v-int64(excess))
+			n:=int64(excess)
+			meta.OutputDropped+=n
+			meta.ReadDropped+=max(0,n-meta.ReadPos)
+			meta.ReadPos=max(0,meta.ReadPos-n)
+			for k,v:=range meta.Cursors {
+				if lost:=max(0,n-v); lost>0 {
+					if meta.CursorDropped==nil { meta.CursorDropped=make(map[string]int64) }
+					meta.CursorDropped[k]+=lost
+				}
+				meta.Cursors[k]=max(0,v-n)
 			}
 		}
 	}
@@ -93,8 +98,7 @@ func (s *MemoryStorage) Clear(session string) error {
 
 	s.outputs[session] = []byte{}
 	if meta, ok := s.metas[session]; ok {
-		meta.ReadPos = 0
-		meta.Cursors = nil
+		resetCursors(meta)
 	}
 	return nil
 }
@@ -144,6 +148,10 @@ func (s *MemoryStorage) LoadMeta(session string) (*SessionMeta, error) {
 			copied.Cursors[k] = v
 		}
 	}
+	if meta.CursorDropped!=nil {
+		copied.CursorDropped=make(map[string]int64,len(meta.CursorDropped))
+		for k,v:=range meta.CursorDropped { copied.CursorDropped[k]=v }
+	}
 	if meta.StoppedAt != nil {
 		t := *meta.StoppedAt
 		copied.StoppedAt = &t
@@ -183,4 +191,18 @@ func (s *MemoryStorage) ListSessions() ([]string, error) {
 		sessions = append(sessions, name)
 	}
 	return sessions, nil
+}
+
+func (s *MemoryStorage) ReadNew(session,cursor string) (CursorRead,error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	output,ok:=s.outputs[session]
+	meta:=s.metas[session]
+	if !ok || meta==nil { return CursorRead{},fmt.Errorf("session %q not found",session) }
+	pos,dropped:=cursorPosition(meta,cursor)
+	end:=int64(len(output))
+	pos=max(0,min(pos,end))
+	data:=append([]byte(nil),output[pos:]...)
+	advanceCursor(meta,cursor,end)
+	return CursorRead{Data:data,Position:end,DroppedBytes:dropped},nil
 }
