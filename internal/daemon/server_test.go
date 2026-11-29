@@ -328,16 +328,23 @@ func TestPerCursorReads(t *testing.T) {
 	client, cleanup := setupTestServer(t)
 	defer cleanup()
 
-	_, err := client.Create("cursor-test", CreateOptions{Command: "sh"})
+	_, err := client.Create("cursor-test", CreateOptions{Command: "sh", Env: []string{"PS1=shelli-cursor-test> "}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	defer client.Kill("cursor-test")
 
-	if err := client.Send("cursor-test", "echo first-line", true); err != nil {
+	// Wait for the initial prompt before sending input so that command echo
+	// and actual output are ordered predictably.
+	waitForOutput(t, client, "cursor-test", "shelli-cursor-test> ")
+
+	if err := client.Send("cursor-test", "printf '%s%s\\n' first- line", true); err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	waitForOutput(t, client, "cursor-test", "first-line")
+	// Split the printed text in the command so its terminal echo cannot
+	// satisfy the output wait. Include the next prompt to ensure the
+	// command has fully returned before advancing the read cursor.
+	waitForOutput(t, client, "cursor-test", "\r\nfirst-line\r\nshelli-cursor-test> ")
 
 	out1, _, err := client.ReadWithCursor("cursor-test", "new", "consumer-a", 0, 0)
 	if err != nil {
@@ -347,10 +354,10 @@ func TestPerCursorReads(t *testing.T) {
 		t.Errorf("cursor-a first read should contain first-line, got: %q", out1)
 	}
 
-	if err := client.Send("cursor-test", "echo second-line", true); err != nil {
+	if err := client.Send("cursor-test", "printf '%s%s\\n' second- line", true); err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	waitForOutput(t, client, "cursor-test", "second-line")
+	waitForOutput(t, client, "cursor-test", "\r\nsecond-line\r\nshelli-cursor-test> ")
 
 	outA, _, err := client.ReadWithCursor("cursor-test", "new", "consumer-a", 0, 0)
 	if err != nil {
