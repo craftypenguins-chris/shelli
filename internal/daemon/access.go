@@ -26,22 +26,33 @@ func checkOwner(info os.FileInfo, path string) (*syscall.Stat_t, error) {
 // shared writable ancestors must be sticky. The final directory must be
 // private and must never be a symlink.
 func checkAncestors(path string) error {
-	real, err := filepath.EvalSymlinks(path)
+	abs, err := filepath.Abs(path)
 	if err != nil { return err }
-	real, err = filepath.Abs(real)
-	if err != nil { return err }
-	for {
-		info, err := os.Lstat(real)
-		if err != nil { return err }
-		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) ||
-			(info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0) {
-			return fmt.Errorf("unsafe parent directory: %s", real)
-		}
-		parent := filepath.Dir(real)
-		if parent == real { return nil }
-		real = parent
+	return checkAncestorPath(abs, 0)
+}
+
+func checkAncestorPath(path string, depth int) error {
+	if depth > 80 { return fmt.Errorf("too many parent directory links: %s", path) }
+	parent := filepath.Dir(path)
+	if parent != path {
+		if err := checkAncestorPath(parent, depth+1); err != nil { return err }
 	}
+	info, err := os.Lstat(path)
+	if err != nil { return err }
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) {
+		return fmt.Errorf("unsafe parent directory ownership: %s", path)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(path)
+		if err != nil { return err }
+		if !filepath.IsAbs(target) { target = filepath.Join(parent, target) }
+		return checkAncestorPath(filepath.Clean(target), depth+1)
+	}
+	if !info.IsDir() || (info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0) {
+		return fmt.Errorf("unsafe parent directory: %s", path)
+	}
+	return nil
 }
 
 func validatePrivateDir(path string) error {
@@ -59,7 +70,10 @@ func validatePrivateDir(path string) error {
 func EnsurePrivateDir(path string) error {
 	path, err := filepath.Abs(path)
 	if err != nil { return err }
-	if err := checkAncestors(filepath.Dir(path)); err != nil { return err }
+	if err := checkAncestors(filepath.Dir(path)); err != nil {
+		if !os.IsNotExist(err) { return err }
+		if err := EnsurePrivateDir(filepath.Dir(path)); err != nil { return err }
+	}
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) { return err }
 	return validatePrivateDir(path)
 }
