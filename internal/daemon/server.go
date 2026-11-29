@@ -442,7 +442,7 @@ func (s *Server) prepareShutdown(force bool) Response {
 func (s *Server) handleDaemonStatus() Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping}
+	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping, AuditFailed:s.auditFailed}
 	for _, h := range s.handles {
 		if h.state == StateRunning {
 			status.ActiveSessions++
