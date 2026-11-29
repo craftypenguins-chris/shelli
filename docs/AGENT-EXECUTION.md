@@ -115,3 +115,47 @@ the atomic active-session check. Linux identifies the old daemon through
 its Unix socket peer and sends SIGTERM via pidfd. On other platforms or
 kernels without pidfd support, manually stop the old daemon once.
 The original foreground command (shelli daemon) and --mcp remain available.
+
+## Managed contexts (Phase 3A/3B, experimental)
+
+Create an explicitly guarded, initially unbound session. The @SHELLI_BASH@
+placeholder is expanded by the daemon into a clean Bash launcher with a
+unique readiness prompt. A local session can omit --cmd.
+
+    shelli create dev-user --guarded --expect-host dev-server.example.com \
+      --expect-user developer --cmd 'tsh ssh -tt dev-server @SHELLI_BASH@'
+    shelli read dev-user --all --strip-ansi
+    shelli context dev-user --bind --json
+    shelli exec dev-user --shell 'hostname; whoami; pwd'
+    shelli context dev-user --json
+
+Complete authentication before binding. If the exact nonce prompt has not
+appeared at the end of the captured stream, bind fails without sending input;
+retry only the not-ready error after authentication. Once ready, bind runs a
+framed host/user-guarded identity probe, then pins the token under the same
+session lease. An actual mismatch or uncertain completion quarantines the
+session. Recreate it rather than rebinding automatically. Explicit command
+expectations can narrow but cannot override the pinned context. Plain context
+inspection reports the last verified identity, not a new remote probe.
+The JSON includes instance ID, generation and readiness state; list --json
+also exposes managed status. Stopped history retains initial identity metadata,
+not a reusable live token.
+
+Managed sessions currently forbid raw send, legacy exec, clear and resize
+while running; stop/kill refuse during a managed command. Force daemon
+shutdown still ends all sessions. Unmanaged sessions remain available.
+MFA approval is external/human; interactive password/OTP forwarding,
+managed enter/leave and recovery are not implemented in this slice.
+Only launchers that preserve the generated PS1 and start interactive Linux
+Bash are supported. The nonce is a readiness aid, not cryptographic proof
+against a malicious remote endpoint. Guarded shell execution still assumes
+trusted idle Bash and standard remote tools.
+
+Regression tests (local and two independent approved Teleport sessions):
+
+    bash tests/managed-context.sh
+    bash tests/managed-context.sh --teleport dev-server \
+      --expect-host dev-server.example.com --expect-user developer
+
+Use an updated daemon. Tests create unique disposable sessions, use shell
+variables and read-only commands, and do not modify remote files.
