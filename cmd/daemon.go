@@ -74,8 +74,14 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	lock, err := os.OpenFile(filepath.Join(runtimeDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil { return err }
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return fmt.Errorf("daemon startup lock unavailable: %w", err)
+	lockDeadline := time.Now().Add(2*time.Second)
+	for {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil { break }
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(lockDeadline) {
+			return fmt.Errorf("daemon startup lock unavailable: %w", err)
+		}
+		time.Sleep(50*time.Millisecond)
 	}
 	socket, err := daemon.SocketPath()
 	if err != nil { return err }
