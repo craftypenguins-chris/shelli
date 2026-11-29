@@ -68,6 +68,9 @@ func (c *Client) Ping() bool {
 }
 
 type CreateOptions struct {
+	Guarded bool
+	ExpectHost string
+	ExpectUser string
 	Command     string
 	Env         []string
 	Cwd         string
@@ -82,8 +85,12 @@ func (c *Client) Create(name string, opts CreateOptions) (map[string]interface{}
 		return nil, err
 	}
 
+	action := "create"
+	if opts.Guarded { action = "create-managed" } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
 	resp, err := c.send(Request{
-		Action:      "create",
+		Action:      action,
+		ExpectHost: opts.ExpectHost,
+		ExpectUser: opts.ExpectUser,
 		Name:        name,
 		Command:     opts.Command,
 		Env:         opts.Env,
@@ -464,7 +471,7 @@ func (c *Client) send(req Request) (*Response, error) {
 	defer conn.Close()
 
 	deadline := ClientDeadline
-	if req.Action == "shell-exec" || req.Action == "shell-exec-guarded" {
+	if req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
 	conn.SetDeadline(time.Now().Add(deadline))
