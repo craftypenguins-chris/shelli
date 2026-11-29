@@ -45,3 +45,13 @@ after authorization to change context. A child_exited quarantine may be
 recovered with context --recover --expect-context SAVED_ANCESTOR_TOKEN only
 after human review of the saved stack. Never recover a timeout or arbitrary
 mismatch by recapturing a token. Audit logs are not secret storage.
+
+For long commands in bound guarded sessions, use exec --shell --detach
+and keep the returned task ID. Inspect task status --json or task output
+and use task wait to obtain the actual exit code. A returned task ID
+only proves acceptance. Do not issue another command or transition on
+the reserved session until terminal state; use an independent session
+for parallel work. Observer timeout does not cancel the task. Unknown
+outcome is not safe to retry; inspect and recreate quarantined sessions.
+Do not use task output --raw for untrusted output. Cancellation and
+interactive task input are not implemented yet.
