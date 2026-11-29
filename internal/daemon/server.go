@@ -295,6 +295,7 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	FreshAuth bool `json:"fresh_auth,omitempty"`
 	Force bool `json:"force,omitempty"`
 	ExpectHost string `json:"expect_host,omitempty"`
 	ExpectUser string `json:"expect_user,omitempty"`
@@ -361,6 +362,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleCreate(req)
 	case "context-bind":
 		resp = s.handleShellExec(req)
+	case "context-enter", "context-leave":
+		resp = s.handleTransition(req)
 	case "context-managed":
 		resp = s.handleManagedStatus(req.Name)
 	case "list":
