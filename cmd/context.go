@@ -10,6 +10,8 @@ import (
 )
 
 var contextBind bool
+var contextRecover bool
+var contextRecoverToken string
 var contextTree bool
 var contextJSON bool
 var contextTimeout int
@@ -19,14 +21,15 @@ var contextCmd = &cobra.Command{
 	Short: "Inspect the active Linux Bash execution context",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if contextTree && contextBind { return fmt.Errorf("--tree and --bind are mutually exclusive") }
+		if (contextBind && contextRecover) || (contextTree && (contextBind || contextRecover)) { return fmt.Errorf("--tree, --bind and --recover are mutually exclusive") }
+		if contextRecover != (contextRecoverToken!="") { return fmt.Errorf("--recover requires --expect-context with a saved ancestor token") }
 		client := daemon.NewClient()
 		if err := client.EnsureDaemon(); err != nil {
 			return err
 		}
 		var status *daemon.ManagedStatus
 		var err error
-		if contextBind { status, err = client.BindContext(args[0], contextTimeout) } else { status, err = client.ManagedContext(args[0]) }
+		if contextRecover { status,err=client.RecoverContext(args[0],contextRecoverToken,contextTimeout) } else if contextBind { status, err = client.BindContext(args[0], contextTimeout) } else { status, err = client.ManagedContext(args[0]) }
 		if err != nil { return err }
 		if status != nil {
 			if contextJSON {
@@ -38,6 +41,7 @@ var contextCmd = &cobra.Command{
 				for i,f := range status.Stack { fmt.Printf("  %d  %s  %s@%s (uid %s) %s\n",i,f.Kind,f.User,f.Hostname,f.UID,f.Target) }
 				return nil
 			}
+			if contextRecover && status.State=="expired" { return fmt.Errorf("parent verified but privilege expired; inspect --json and leave") }
 			if status.State != "ready" { return fmt.Errorf("guarded context is %s; inspect with --json", status.State) }
 			fmt.Println(status.Token)
 			return nil
@@ -75,6 +79,8 @@ var contextCmd = &cobra.Command{
 }
 
 func init() {
+	contextCmd.Flags().BoolVar(&contextRecover,"recover",false,"Explicitly recover a verified saved ancestor after observed idle child exit")
+	contextCmd.Flags().StringVar(&contextRecoverToken,"expect-context","","Exact saved ancestor token for recovery")
 	contextCmd.Flags().BoolVar(&contextTree, "tree", false, "Show verified managed context stack")
 	contextCmd.Flags().BoolVar(&contextBind, "bind", false, "Verify and bind the initial guarded Bash context after authentication")
 	contextCmd.Flags().BoolVar(&contextJSON, "json", false, "Show context fields and token")
