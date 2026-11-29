@@ -34,6 +34,8 @@ type TaskStatus struct {
 	GuardRejected bool `json:"guard_rejected,omitempty"`
 	Error string `json:"error,omitempty"`
 	OutputBytes int64 `json:"output_bytes"`
+	OutputStart int64 `json:"output_start"`
+	OutputEnd int64 `json:"output_end"`
 	DroppedBytes int64 `json:"dropped_bytes"`
 	OutputAvailable bool `json:"output_available"`
 	PersistenceFailed bool `json:"persistence_failed,omitempty"`
@@ -53,6 +55,8 @@ func (t *taskRecord) snapshot() TaskStatus {
 		status.OutputAvailable=true
 		status.OutputBytes=int64(len(t.capture.output))
 		status.DroppedBytes=t.capture.dropped
+		status.OutputStart=t.capture.outputStart()
+		status.OutputEnd=t.capture.outputEnd()
 	}
 	return status
 }
@@ -131,6 +135,7 @@ func (s *Server) pruneTasksLocked(now time.Time,limit int) {
 func (s *Server) reserveTaskLocked(h *sessionHandle,id string,capture *frameCapture,timeout int) (*taskRecord,error) {
 	s.pruneTasksLocked(time.Now(),maxTaskRecords-1)
 	if len(s.tasks)>=maxTaskRecords { return nil,fmt.Errorf("task capacity reached; wait for active tasks") }
+	capture.rolling=true
 	m:=h.managed
 	current:=m.stack[len(m.stack)-1]
 	t:=&taskRecord{status:TaskStatus{ID:id,Session:h.name,InstanceID:m.instance,ContextGeneration:m.generation,
@@ -181,6 +186,8 @@ type TaskOutput struct {
 	Status TaskStatus `json:"status"`
 	Data []byte `json:"data"`
 	NextOffset int64 `json:"next_offset"`
+	StartOffset int64 `json:"start_offset"`
+	LostBytes int64 `json:"lost_bytes"`
 }
 
 func (s *Server) handleTask(req Request) Response {
@@ -198,10 +205,12 @@ func (s *Server) handleTask(req Request) Response {
 	if req.Action=="task-status" { return Response{Success:true,Data:t.snapshot()} }
 	if req.Action=="task-output" {
 		if t.capture==nil { return Response{Error:"task output unavailable after daemon restart; terminal history may still exist"} }
-		if req.Offset<0 || req.Offset>int64(len(t.capture.output)) { return Response{Error:"invalid task output offset"} }
-		end:=min(int64(len(t.capture.output)),req.Offset+256*1024)
-		data:=append([]byte{},t.capture.output[req.Offset:end]...)
-		return Response{Success:true,Data:TaskOutput{Status:t.snapshot(),Data:data,NextOffset:end}}
+		start,end:=t.capture.outputStart(),t.capture.outputEnd()
+		if req.Offset<0 || req.Offset>end { return Response{Error:"invalid task output offset"} }
+		actual:=max(req.Offset,start)
+		next:=actual+min(int64(256*1024),end-actual)
+		data:=t.capture.page(actual,next)
+		return Response{Success:true,Data:TaskOutput{Status:t.snapshot(),Data:data,NextOffset:next,StartOffset:actual,LostBytes:actual-req.Offset}}
 	}
 	return Response{Error:"unknown task action"}
 }
