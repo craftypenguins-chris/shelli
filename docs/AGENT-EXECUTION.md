@@ -89,3 +89,27 @@ prints the last sanitized terminal lines and removes its temporary session.
 The script does not replace existing sessions, stop containers or change
 remote configuration. If a daemon from an older build is active, shut it
 down separately after coordinating with any other session users.
+
+## Daemon lifecycle
+
+    shelli daemon status
+    shelli daemon status --json
+    shelli daemon start
+    shelli daemon stop
+    shelli daemon restart
+
+Status and stop do not start a stopped daemon. Stop and restart refuse
+to disconnect running sessions unless explicitly given --force. Shutdown
+preserves file-backed session history but ends live connections; memory
+backed history is lost. Restart starts the current executable with default
+background settings, not custom foreground daemon arguments.
+
+For upgrading from an older Shelli daemon on Linux with pidfd support:
+
+    shelli daemon restart --force
+
+Legacy shutdown requires --force because the older server cannot enforce
+the atomic active-session check. Linux identifies the old daemon through
+its Unix socket peer and sends SIGTERM via pidfd. On other platforms or
+kernels without pidfd support, manually stop the old daemon once.
+The original foreground command (shelli daemon) and --mcp remain available.
