@@ -64,13 +64,13 @@ func guardedShellFrame(id, input string, g ShellGuard) string {
 	}
 	var checks []string
 	if g.Host != "" {
-		checks = append(checks, "actual=$(command hostname) && [[ $actual == "+bashQuote(g.Host)+" ]]")
+		checks = append(checks, "actual=$(command hostname) && builtin test \"$actual\" = "+bashQuote(g.Host))
 	}
 	if g.User != "" {
-		checks = append(checks, "actual=$(command id -un) && [[ $actual == "+bashQuote(g.User)+" ]]")
+		checks = append(checks, "actual=$(command id -un) && builtin test \"$actual\" = "+bashQuote(g.User))
 	}
 	if g.Context != "" {
-		checks = append(checks, "actual=$("+ContextProbe+") && [[ $actual == "+bashQuote(g.Context)+" ]]")
+		checks = append(checks, "actual=$("+ContextProbe+") && builtin test \"$actual\" = "+bashQuote(g.Context))
 	}
 	return begin + "if ( " + strings.Join(checks, " && ") + " ); then " + finish +
 		fmt.Sprintf("; else builtin printf '\\036%s:R:125\\037'; fi\n", id)
