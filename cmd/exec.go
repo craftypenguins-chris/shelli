@@ -33,9 +33,11 @@ var (
 	execTimeoutFlag   int
 	execStripAnsiFlag bool
 	execJsonFlag      bool
+	execShellFlag bool
 )
 
 func init() {
+	execCmd.Flags().BoolVar(&execShellFlag, "shell", false, "Wait for Bash completion and propagate remote exit status")
 	execCmd.Flags().StringVar(&execWaitFlag, "wait", "", "Wait for regex pattern match")
 	execCmd.Flags().IntVar(&execSettleFlag, "settle", 500, "Wait for N ms of silence (default 500)")
 	execCmd.Flags().IntVar(&execTimeoutFlag, "timeout", 10, "Max wait time in seconds")
@@ -57,6 +59,36 @@ func runExec(cmd *cobra.Command, args []string) error {
 	client := daemon.NewClient()
 	if err := client.EnsureDaemon(); err != nil {
 		return fmt.Errorf("daemon: %w", err)
+	}
+
+	if execShellFlag {
+		if hasWait || hasSettle {
+			return fmt.Errorf("--shell cannot be combined with --wait or --settle")
+		}
+		timeout := execTimeoutFlag
+		if !cmd.Flags().Changed("timeout") {
+			timeout = 300
+		}
+		result, err := client.ShellExec(name, input, timeout)
+		if result != nil {
+			if execStripAnsiFlag {
+				result.Output = vterm.StripDefault(result.Output)
+			}
+			if execJsonFlag {
+				data, marshalErr := json.MarshalIndent(result, "", "  ")
+				if marshalErr != nil { return marshalErr }
+				fmt.Println(string(data))
+			} else {
+				fmt.Print(result.Output)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if result.ExitCode != 0 {
+			os.Exit(result.ExitCode)
+		}
+		return nil
 	}
 
 	var pattern string
