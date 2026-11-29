@@ -270,3 +270,42 @@ locally and real lifetime/idle expiry of disposable Docker exec shells when
 timeout using a fake executable scoped to a disposable local shell; they do
 not assert a real Duo denial. Real denial and timeout still need approved
 manual validation. No new remote file or service modifications are required.
+
+## Incremental execution capture and atomic cursors (Phase 4A, experimental)
+
+The PTY reader now feeds an incremental nonce-frame parser before appending
+terminal history. Ordinary framed commands, context probes and transitions
+no longer repeatedly read the full transcript. The parser handles split
+markers, ignores unrelated nonces and malformed markers, and records completion
+even if a memory-backed transcript has evicted the beginning of the frame.
+Managed prompt readiness uses a bounded suffix of live PTY output.
+
+A synchronous exec result retains the first 8 MiB of command output, with
+output_truncated and dropped_bytes fields in JSON if more was produced.
+Plain output warns on stderr. A successful exit code remains the remote exit
+code even when output was truncated. Machine transition probes use a stricter
+64 KiB cap and refuse truncated identity results. Terminal history still
+contains the existing raw PTY stream (including framing and echo); this is
+not the private filesystem payload channel.
+
+Terminal cursor reads are now atomic per storage backend, including concurrent
+reads of the same cursor. Distinct cursors consume independently. On memory
+history eviction, read --json exposes dropped_bytes for incremental reads,
+and plain reads/follow warn on stderr. The position field remains relative
+to retained history for compatibility. Full history reads are not lossless
+on the memory backend. Older client methods and legacy blocking wait/settle
+paths do not expose all eviction metadata. TUI snapshot semantics are unchanged.
+
+    shelli read dev-user --follow --cursor observer-a
+    shelli read dev-user --follow --cursor observer-b
+
+Following only observes session output; it does not own, cancel or detach
+a command. The existing follow path still polls the daemon. Avoid printing
+untrusted raw terminal escapes; full streaming-safe OSC/DCS filtering remains
+planned. No detached-task or task cancellation commands are shipped yet.
+
+Run go test ./... and the existing local/Teleport managed-transition and
+managed-context suites after rebuilding and restarting the daemon. New Go
+tests cover every split position of a frame, malformed markers, output cap,
+tiny history eviction, concurrent same-cursor consumption, and memory loss
+accounting.
