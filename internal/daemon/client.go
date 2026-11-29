@@ -464,7 +464,7 @@ func (c *Client) send(req Request) (*Response, error) {
 	defer conn.Close()
 
 	deadline := ClientDeadline
-	if req.Action == "shell-exec" {
+	if req.Action == "shell-exec" || req.Action == "shell-exec-guarded" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
 	conn.SetDeadline(time.Now().Add(deadline))
