@@ -215,6 +215,8 @@ func (s *Server) handleShellExec(req Request) Response {
 	}
 	s.mu.Lock()
 	if h.managed!=nil {
+		// Recheck before admitting work, including idle deadline even while reserved.
+		if reason:=expiredContext(h.managed,time.Now(),false); reason!="" { h.managed.expiryReason=reason }
 		s.refreshManagedLocked(h,time.Now())
 		if h.managed.expiryReason!="" { completed=true; s.auditLocked(h,"exec","denied_privilege_expired"); s.mu.Unlock(); return Response{Error:"privileged context expired; command not sent"} }
 		touchContexts(h.managed,time.Now())
