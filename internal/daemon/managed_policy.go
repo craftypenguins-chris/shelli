@@ -156,8 +156,7 @@ func (s *Server) handleRecover(req Request) Response {
 	}
 	parent:=m.stack[idx]
 	if parent.ended { s.mu.Unlock(); return Response{Error:"requested ancestor has also exited"} }
-	raw,err:=s.storage.ReadAll(req.Name)
-	if err!=nil || !managedPromptReady(string(raw),parent.prompt) {
+	if !managedPromptReady(h.terminalTail,parent.prompt) {
 		s.mu.Unlock(); return Response{Error:"saved parent prompt not observed; no recovery input sent"}
 	}
 	h.agentBusy=true; m.transition="recovering"
