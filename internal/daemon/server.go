@@ -48,6 +48,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	activeTask string
 	frames map[string]*frameCapture
 	terminalTail string
 	managed *managedContext
@@ -67,6 +68,7 @@ type sessionHandle struct {
 }
 
 type Server struct {
+	tasks map[string]*taskRecord
 	mu      sync.Mutex
 	handles map[string]*sessionHandle
 	stopping bool
@@ -123,6 +125,7 @@ func NewServer(opts ...ServerOption) (*Server, error) {
 
 	s := &Server{
 		handles:         make(map[string]*sessionHandle),
+		tasks: make(map[string]*taskRecord),
 		socketDir:       runtimeDir,
 		storage:         NewMemoryStorage(DefaultMaxOutputSize),
 		cleanupStopChan: make(chan struct{}),
@@ -202,6 +205,7 @@ func (s *Server) Start() error {
 	if err := os.Chmod(sockPath, 0600); err != nil { listener.Close(); return err }
 	s.mu.Lock()
 	if s.stopping { s.mu.Unlock(); listener.Close(); return fmt.Errorf("daemon is shutting down") }
+	if err:=s.loadTasksLocked(); err!=nil { s.mu.Unlock(); listener.Close(); return fmt.Errorf("load tasks: %w",err) }
 	audit,err:=s.openAudit()
 	if err!=nil { s.mu.Unlock(); listener.Close(); return fmt.Errorf("open security audit: %w",err) }
 	s.auditFile=audit
@@ -270,6 +274,7 @@ func (s *Server) shutdown() {
 	defer s.mu.Unlock()
 
 	s.stopping = true
+	s.shutdownTasksLocked()
 	s.auditLocked(nil,"daemon_shutdown","requested")
 	if s.auditFile!=nil { s.auditFile.Close(); s.auditFile=nil }
 	close(s.cleanupStopChan)
@@ -306,6 +311,8 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	TaskID string `json:"task_id,omitempty"`
+	Offset int64 `json:"offset,omitempty"`
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
 	IdleSeconds int `json:"idle_seconds,omitempty"`
 	FreshAuth bool `json:"fresh_auth,omitempty"`
@@ -385,7 +392,9 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleList()
 	case "read":
 		resp = s.handleRead(req)
-	case "shell-exec", "shell-exec-guarded":
+	case "task-list", "task-status", "task-output":
+		resp = s.handleTask(req)
+	case "task-start", "shell-exec", "shell-exec-guarded":
 		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
@@ -445,6 +454,7 @@ func (s *Server) handleDaemonStatus() Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping, AuditFailed:s.auditFailed}
+	for _,t:=range s.tasks { if taskActive(t.status.State) { status.ActiveTasks++ } }
 	for _, h := range s.handles {
 		if h.state == StateRunning {
 			status.ActiveSessions++
