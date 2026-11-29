@@ -470,6 +470,10 @@ func (c *Client) send(req Request) (*Response, error) {
 	conn.SetDeadline(time.Now().Add(deadline))
 
 	req.Version = ProtocolVersion
+	// Lifecycle requests must also be able to reach a daemon from an older build.
+	if req.Action == "daemon-status" || req.Action == "daemon-shutdown" {
+		req.Version = 0
+	}
 
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return nil, err
