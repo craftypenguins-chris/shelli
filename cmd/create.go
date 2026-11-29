@@ -16,6 +16,9 @@ var createCmd = &cobra.Command{
 }
 
 var (
+	createGuarded bool
+	createExpectHost string
+	createExpectUser string
 	createCmdFlag         string
 	createJsonFlag        bool
 	createEnvFlag         []string
@@ -27,6 +30,9 @@ var (
 )
 
 func init() {
+	createCmd.Flags().BoolVar(&createGuarded, "guarded", false, "Create an unbound managed Bash session")
+	createCmd.Flags().StringVar(&createExpectHost, "expect-host", "", "Exact initial remote hostname (guarded)")
+	createCmd.Flags().StringVar(&createExpectUser, "expect-user", "", "Exact initial remote username (guarded)")
 	createCmd.Flags().StringVar(&createCmdFlag, "cmd", "", "Command to run (default: $SHELL)")
 	createCmd.Flags().BoolVar(&createJsonFlag, "json", false, "Output as JSON")
 	createCmd.Flags().StringArrayVar(&createEnvFlag, "env", nil, "Set environment variable (KEY=VALUE), can be repeated")
@@ -46,6 +52,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	}
 
 	data, err := client.Create(name, daemon.CreateOptions{
+		Guarded: createGuarded,
+		ExpectHost: createExpectHost,
+		ExpectUser: createExpectUser,
 		Command:     createCmdFlag,
 		Env:         createEnvFlag,
 		Cwd:         createCwdFlag,
@@ -67,6 +76,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Printf("Created session %q (pid: %.0f, cmd: %s)\n",
 			data["name"], data["pid"], data["command"])
+		if createGuarded { fmt.Printf("After authentication, run: shelli context %s --bind\n", name) }
 	}
 
 	return nil
