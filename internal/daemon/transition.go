@@ -20,6 +20,10 @@ type ContextFrame struct {
 	UID string `json:"uid"`
 	prompt string
 	enterID string
+	ended bool
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	IdleSeconds int `json:"idle_seconds,omitempty"`
+	LastActivity time.Time `json:"last_activity,omitzero"`
 }
 
 func contextFrame(kind,target,token,prompt,id string) ContextFrame {
@@ -132,6 +136,8 @@ func (s *Server) handleTransition(req Request) Response {
 	if !leaving && kind!="sudo" && kind!="docker" && kind!="shell" { return Response{Error:"unsupported context transition"} }
 	if !leaving && kind=="docker" && !dockerName.MatchString(req.Command) { return Response{Error:"invalid Docker container name or ID"} }
 	if req.FreshAuth && (leaving || kind!="sudo") { return Response{Error:"fresh authentication requires sudo entry"} }
+	ttl,idle,limitErr:=privilegeLimits(kind,req.TTLSeconds,req.IdleSeconds)
+	if !leaving && limitErr!=nil { return Response{Error:limitErr.Error()} }
 	s.mu.Lock()
 	h:=s.handles[req.Name]
 	if h==nil || h.state!=StateRunning || h.pty==nil || h.managed==nil || h.managed.token=="" || h.agentBusy || h.agentPoisoned {
@@ -139,6 +145,8 @@ func (s *Server) handleTransition(req Request) Response {
 		return Response{Error:"transition requires an idle, bound, healthy guarded session"}
 	}
 	m:=h.managed
+	s.refreshManagedLocked(h,time.Now())
+	if h.agentPoisoned || (!leaving && m.expiryReason!="") { s.mu.Unlock(); return Response{Error:"context lost or privilege expired; inspect and explicitly leave or recover"} }
 	if len(m.stack)==0 { s.mu.Unlock(); return Response{Error:"missing managed context stack; recreate session"} }
 	if leaving && len(m.stack)<2 { s.mu.Unlock(); return Response{Error:"already at initial context; use stop or kill to close session"} }
 	current:=m.stack[len(m.stack)-1]
@@ -149,6 +157,8 @@ func (s *Server) handleTransition(req Request) Response {
 		s.mu.Unlock(); return Response{Error:"already root in current context"}
 	}
 	h.agentBusy=true
+	if !leaving { touchContexts(m,time.Now()) }
+	s.auditLocked(h,"context_transition","requested_"+kind)
 	m.transition="transitioning"
 	if kind=="sudo" { m.transition="authentication_pending" }
 	l:=transitionLease{s:s,h:h,p:h.pty,name:req.Name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
@@ -161,7 +171,9 @@ func (s *Server) handleTransition(req Request) Response {
 		defer s.mu.Unlock()
 		h.agentBusy=false
 		m.transition=""
-		if !safe { h.agentPoisoned=true }
+		if !safe { h.agentPoisoned=true; m.uncertainReason="transition_uncertain" }
+		s.refreshManagedLocked(h,time.Now())
+		if !safe { s.auditLocked(h,"context_transition","uncertain") }
 	}()
 	fail:=func(err error) Response { return Response{Error:fmt.Sprintf("transition uncertain; recreate session: %v",err)} }
 	if err:=l.probe(current); err!=nil { return fail(err) }
@@ -183,8 +195,10 @@ func (s *Server) handleTransition(req Request) Response {
 		m.stack=m.stack[:len(m.stack)-1]
 		m.token,m.prompt=parent.Token,parent.prompt
 		m.generation++
+		s.refreshManagedLocked(h,time.Now())
+		s.auditLocked(h,"context_leave","verified_parent")
 		safe=true
-		status:=managedStatus(h); status.State="ready"
+		status:=managedStatus(h); if m.expiryReason!="" { status.State="expired" } else { status.State="ready" }
 		return Response{Success:true,Data:status}
 	}
 
@@ -229,6 +243,7 @@ func (s *Server) handleTransition(req Request) Response {
 			// Do not report a successful entry; verify parent before reuse.
 			if err:=l.probe(current); err!=nil { return fail(err) }
 			safe=true
+			s.mu.Lock(); s.auditLocked(h,"context_enter","failed_parent_verified"); s.mu.Unlock()
 			return Response{Error:fmt.Sprintf("entry ended before child binding (status %d); verified parent retained",r.ExitCode)}
 		}
 		if managedPromptReady(raw,prompt) { break }
@@ -246,17 +261,27 @@ func (s *Server) handleTransition(req Request) Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handles[req.Name]!=h || h.state!=StateRunning { return fail(fmt.Errorf("session stopped")) }
-	m.stack=append(m.stack,contextFrame(kind,target,token,prompt,id))
+	f:=contextFrame(kind,target,token,prompt,id)
+	now:=time.Now()
+	if ttl>0 { f.ExpiresAt=now.Add(ttl); f.IdleSeconds=int(idle/time.Second); f.LastActivity=now }
+	m.stack=append(m.stack,f)
 	m.token,m.prompt=token,prompt
 	m.generation++
+	s.refreshManagedLocked(h,time.Now())
+	s.auditLocked(h,"context_enter","verified_"+kind)
 	safe=true
-	status:=managedStatus(h); status.State="ready"
+	status:=managedStatus(h); if m.expiryReason!="" { status.State="expired" } else { status.State="ready" }
 	return Response{Success:true,Data:status}
 }
 
 func (c *Client) EnterContext(name,kind,target string,fresh bool,timeout int) (*ManagedStatus,error) {
 	if timeout<1 || timeout>3600 { return nil,fmt.Errorf("invalid transition timeout") }
-	resp,err:=c.send(Request{Action:"context-enter",Name:name,Mode:kind,Command:target,FreshAuth:fresh,TimeoutSec:timeout})
+	return c.EnterContextLimited(name,kind,target,fresh,timeout,0,0)
+}
+
+func (c *Client) EnterContextLimited(name,kind,target string,fresh bool,timeout,ttl,idle int) (*ManagedStatus,error) {
+	if timeout<1 || timeout>3600 { return nil,fmt.Errorf("invalid transition timeout") }
+	resp,err:=c.send(Request{Action:"context-enter",Name:name,Mode:kind,Command:target,FreshAuth:fresh,TimeoutSec:timeout,TTLSeconds:ttl,IdleSeconds:idle})
 	if err!=nil { return nil,err }
 	return decodeManagedStatus(resp)
 }
