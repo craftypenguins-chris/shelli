@@ -116,11 +116,6 @@ func (s *Server) handleShellExec(req Request) Response {
 	if req.Action == "shell-exec-guarded" && !guard.enabled() {
 		return Response{Error: "guarded execution requires an expectation"}
 	}
-	wire := guardedShellFrame(id, req.Input, guard)
-	if len(wire) > 3500 {
-		return Response{Error: "command exceeds safe PTY line length; use a script"}
-	}
-
 	s.mu.Lock()
 	h := s.handles[req.Name]
 	if h == nil || h.state != StateRunning || h.pty == nil || h.screen != nil {
@@ -130,6 +125,35 @@ func (s *Server) handleShellExec(req Request) Response {
 	if h.agentBusy || h.agentPoisoned {
 		s.mu.Unlock()
 		return Response{Error: "session busy or completion uncertain; recreate uncertain sessions"}
+	}
+	binding := req.Action == "context-bind"
+	if binding {
+		if h.managed == nil || h.managed.token != "" {
+			s.mu.Unlock()
+			return Response{Error: "binding requires an unbound guarded session"}
+		}
+		raw, err := s.storage.ReadAll(req.Name)
+		if err != nil || !managedPromptReady(string(raw), h.managed.prompt) {
+			s.mu.Unlock()
+			return Response{Error: "guarded Bash not ready; inspect session output and complete authentication before binding"}
+		}
+		guard = ShellGuard{Host: h.managed.expectedHost, User: h.managed.expectedUser}
+		req.Input = ContextProbe
+	} else if h.managed != nil {
+		if h.managed.token == "" {
+			s.mu.Unlock()
+			return Response{Error: "guarded session is unbound; run context --bind after authentication"}
+		}
+		if (guard.Host != "" && guard.Host != h.managed.expectedHost) || (guard.User != "" && guard.User != h.managed.expectedUser) || (guard.Context != "" && guard.Context != h.managed.token) {
+			s.mu.Unlock()
+			return Response{Success:true, Data:ShellResult{ExitCode:125, Completed:true, GuardRejected:true}}
+		}
+		guard.Context = h.managed.token
+	}
+	wire := guardedShellFrame(id, req.Input, guard)
+	if len(wire) > 3500 {
+		s.mu.Unlock()
+		return Response{Error: "command exceeds safe PTY line length; use a script"}
 	}
 	h.agentBusy = true
 	p := h.pty
@@ -163,6 +187,27 @@ func (s *Server) handleShellExec(req Request) Response {
 		}
 		result, completed = parseShellFrame(string(raw), id)
 		if completed {
+			s.mu.Lock()
+			if s.handles[req.Name] != h || h.state != StateRunning {
+				s.mu.Unlock()
+				return Response{Error: "session stopped or replaced; outcome uncertain", Data:result}
+			}
+			if h.managed != nil && result.GuardRejected { h.agentPoisoned = true }
+			if binding {
+				token := strings.TrimSpace(result.Output)
+				if result.GuardRejected || result.ExitCode != 0 || !validManagedToken(token, h.managed.expectedHost, h.managed.expectedUser) {
+					h.agentPoisoned = true
+					s.mu.Unlock()
+					return Response{Error: "initial identity verification failed; recreate guarded session"}
+				}
+				h.managed.token = token
+				h.managed.generation = 1
+				status := managedStatus(h)
+				status.State = "ready"
+				s.mu.Unlock()
+				return Response{Success:true, Data:status}
+			}
+			s.mu.Unlock()
 			return Response{Success: true, Data: result}
 		}
 		if !running || !time.Now().Before(deadline) {
