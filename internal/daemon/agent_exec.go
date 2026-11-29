@@ -100,6 +100,7 @@ func parseShellFrame(raw, id string) (ShellResult, bool) {
 // handleShellExec serializes framed commands on an idle Bash PTY.
 // An ambiguous failure poisons framed execution until the session is recreated.
 func (s *Server) handleShellExec(req Request) Response {
+	detached:=req.Action=="task-start"
 	if req.TimeoutSec < 1 || req.TimeoutSec > 3600 {
 		return Response{Error: "shell timeout must be between 1 and 3600 seconds"}
 	}
@@ -120,14 +121,17 @@ func (s *Server) handleShellExec(req Request) Response {
 	}
 	s.mu.Lock()
 	h := s.handles[req.Name]
+	if s.stopping { s.mu.Unlock(); return Response{Error:"daemon is shutting down"} }
 	if h == nil || h.state != StateRunning || h.pty == nil || h.screen != nil {
 		s.mu.Unlock()
 		return Response{Error: "shell execution requires a running non-TUI Bash session"}
 	}
+	if detached && (h.managed==nil || len(h.managed.stack)==0) { s.mu.Unlock(); return Response{Error:"detached tasks require a bound guarded session"} }
 	s.refreshManagedLocked(h,time.Now())
 	if !h.agentBusy && h.agentPoisoned && h.managed!=nil && h.managed.uncertainReason=="child_exited" {
 		s.auditLocked(h,"exec","denied_child_exited")
 		s.mu.Unlock()
+		if detached { return Response{Error:"child context exited; task not accepted"} }
 		return Response{Success:true,Data:ShellResult{Completed:true,GuardRejected:true,ExitCode:125}}
 	}
 	if h.agentBusy || h.agentPoisoned {
@@ -160,6 +164,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		if len(current) != 7 { s.mu.Unlock(); return Response{Error:"invalid managed token; recreate session"} }
 		if (guard.Host != "" && guard.Host != current[0]) || (guard.User != "" && guard.User != current[1]) || (guard.Context != "" && guard.Context != h.managed.token) {
 			s.mu.Unlock()
+			if detached { return Response{Error:"task context expectation mismatch; task not accepted"} }
 			return Response{Success:true, Data:ShellResult{ExitCode:125, Completed:true, GuardRejected:true}}
 		}
 		guard.Context = h.managed.token
@@ -174,9 +179,20 @@ func (s *Server) handleShellExec(req Request) Response {
 	h.agentBusy = true
 	capture:=h.registerFrame(id,maxFrameOutput)
 	p := h.pty
+	var task *taskRecord
+	var accepted TaskStatus
+	if detached {
+		var err error
+		task,err=s.reserveTaskLocked(h,id,capture,req.TimeoutSec)
+		if err!=nil { delete(h.frames,id); h.agentBusy=false; s.mu.Unlock(); return Response{Error:err.Error()} }
+		accepted=task.snapshot()
+	}
 	s.mu.Unlock()
+	run:=func() (response Response) {
 	completed := false
+	admitted:=false
 	defer func() {
+		if recovered:=recover(); recovered!=nil { completed=false; response=Response{Error:"execution worker panic; outcome uncertain"} }
 		s.mu.Lock()
 		delete(h.frames,id)
 		h.agentBusy = false
@@ -185,6 +201,7 @@ func (s *Server) handleShellExec(req Request) Response {
 			if h.managed!=nil && h.managed.uncertainReason=="" { h.managed.uncertainReason="command_uncertain"; s.auditLocked(h,"exec","uncertain") }
 		}
 		s.refreshManagedLocked(h,time.Now())
+		if task!=nil { s.finishTaskLocked(h,task,response,admitted) }
 		s.mu.Unlock()
 	}()
 
@@ -215,6 +232,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		}
 	}
 	s.mu.Lock()
+	if s.stopping || s.handles[req.Name]!=h || h.state!=StateRunning { s.mu.Unlock(); return Response{Error:"session stopped before command was sent"} }
 	if h.managed!=nil {
 		// Recheck before admitting work, including idle deadline even while reserved.
 		if reason:=expiredContext(h.managed,time.Now(),false); reason!="" { h.managed.expiryReason=reason }
@@ -222,9 +240,13 @@ func (s *Server) handleShellExec(req Request) Response {
 		if h.managed.expiryReason!="" { completed=true; s.auditLocked(h,"exec","denied_privilege_expired"); s.mu.Unlock(); return Response{Error:"privileged context expired; command not sent"} }
 		touchContexts(h.managed,time.Now())
 	}
+	if task!=nil {
+		now:=time.Now(); task.status.StartedAt=&now; task.status.State="running"
+	}
+	admitted=true
 	s.mu.Unlock()
-	if _, err := p.File().WriteString(wire); err != nil {
-		return Response{Error: err.Error()}
+	if n, err := p.File().WriteString(wire); err != nil || n!=len(wire) {
+		if err!=nil { return Response{Error:err.Error()} }; return Response{Error:"short command write; outcome uncertain"}
 	}
 	deadline := time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)
 	var result ShellResult
@@ -244,6 +266,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		if completed {
 			s.mu.Lock()
 			if s.handles[req.Name] != h || h.state != StateRunning {
+				completed=false
 				s.mu.Unlock()
 				return Response{Error: "session stopped or replaced; outcome uncertain", Data:result}
 			}
@@ -273,6 +296,9 @@ func (s *Server) handleShellExec(req Request) Response {
 		}
 		time.Sleep(50*time.Millisecond)
 	}
+	}
+	if detached { go run(); return Response{Success:true,Data:accepted} }
+	return run()
 }
 
 func (c *Client) ShellExec(name, input string, timeout int) (*ShellResult, error) {
