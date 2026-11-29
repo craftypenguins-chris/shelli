@@ -55,3 +55,10 @@ for parallel work. Observer timeout does not cancel the task. Unknown
 outcome is not safe to retry; inspect and recreate quarantined sessions.
 Do not use task output --raw for untrusted output. Cancellation and
 interactive task input are not implemented yet.
+
+Use task output ID --follow for live output, or exec --shell --follow to
+start and observe a guarded task. Ctrl+C detaches the observer, not the task.
+For task output JSON, track next_offset and inspect lost_bytes; the rolling
+8 MiB window can evict bytes while observers are slow. Do not assume a
+complete transcript when gaps are reported. Keep long-running monitoring
+in a dedicated session. Cancellation remains pending.
