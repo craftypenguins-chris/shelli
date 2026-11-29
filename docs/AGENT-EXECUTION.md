@@ -57,3 +57,35 @@ For shell transitions, use raw send only after confirming current identity,
 wait for the prompt and any MFA, inspect the new context, then pin its token.
 Do not automatically retry timeouts or context mismatches.
 Restart the daemon after updating (stopping the daemon closes active sessions).
+
+## Automated CLI integration tests
+
+Build only after unit tests pass:
+
+    go test ./... && go build -o shelli .
+
+The integration suite uses a disposable session and removes it on exit.
+It does not stop the daemon or touch existing named sessions. Ensure any
+running daemon is from the same build before testing.
+
+Run local Bash/PTY tests without network access or privilege escalation:
+
+    bash tests/agent-execution.sh
+
+Run on an explicitly approved Teleport development target (example):
+
+    bash tests/agent-execution.sh --teleport dev-server \
+      --expect-host dev-server.example.com --expect-user developer \
+      --sudo --container app
+
+Omit --sudo and --container unless those transitions are authorized.
+Approve MFA manually if prompted. The script waits for a clean Bash prompt
+(up to 90 seconds), then checks identity; it never supplies MFA responses.
+The target and container require Bash and standard Linux identity tools.
+Tests use read-only commands and temporary shell variables/functions;
+sudo and Docker entry are real, authorized interactive shell transitions.
+The local suite also tests timeout quarantine. A failure stops the suite,
+prints the last sanitized terminal lines and removes its temporary session.
+The script does not replace existing sessions, stop containers or change
+remote configuration. If a daemon from an older build is active, shut it
+down separately after coordinating with any other session users.
