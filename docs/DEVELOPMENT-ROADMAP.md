@@ -103,7 +103,12 @@ persistent stopped records. Legacy upgrade is Linux/pidfd dependent.
 Regression suites already passed on approved development system.
 Future lifecycle enhancements in Phase 5.
 
-### Phase 3 — daemon-managed contexts (NEXT, P0)
+### Phase 3 — daemon-managed contexts (IN PROGRESS, P0)
+
+3A/3B initial implementation committed; local and Teleport verification pending.
+Guarded custom launchers use @SHELLI_BASH@ for the nonce prompt and explicit
+context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh. Controlled
+transitions and recovery are not shipped yet.
 
 Proposed CLI:
     shelli create dev-user --guarded --expect-host HOST --expect-user USER --cmd '...'
@@ -324,8 +329,8 @@ and earlier research. Use architectural lessons, review licensing before
 copying code/dependencies; preserve MIT licensing. No permanent helper or
 mount required for initial implementation. Select backend after measurement.
 
-Immediate next work: Phase 3A/3B (managed session bind and stored enforcement),
-then verified transitions and multi-session tests. Start local CI early.
+Immediate next work: validate Phase 3A/3B with Go and managed-context CLI
+regressions, then implement verified transitions and recovery. Start local CI early.
 No filesystem writes, detached task promises or native mounts until their
 prerequisites and acceptance gates pass.
 
