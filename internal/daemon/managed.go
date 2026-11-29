@@ -11,6 +11,8 @@ import (
 type managedContext struct {
 	instance, expectedHost, expectedUser, prompt, token string
 	generation int
+	stack []ContextFrame
+	transition string
 }
 
 type ManagedStatus struct {
@@ -27,6 +29,8 @@ type ManagedStatus struct {
 	PIDNamespace string `json:"pid_namespace,omitempty"`
 	MountNamespace string `json:"mount_namespace,omitempty"`
 	Generation int `json:"generation"`
+	Depth int `json:"depth"`
+	Stack []ContextFrame `json:"stack,omitempty"`
 }
 
 func recoverManaged(meta *SessionMeta) *managedContext {
@@ -49,9 +53,12 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	m := h.managed
 	if m == nil { return nil }
 	status := &ManagedStatus{InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
+	status.Stack = append([]ContextFrame(nil),m.stack...)
+	if len(m.stack)>0 { status.Depth=len(m.stack)-1 }
 	switch {
 	case h.state != StateRunning: status.State = "stopped"
 	case h.agentPoisoned: status.State = "uncertain"
+	case m.transition != "": status.State = m.transition
 	case h.agentBusy: status.State = "executing"
 	case m.token == "": status.State = "unbound"
 	default: status.State = "ready"
