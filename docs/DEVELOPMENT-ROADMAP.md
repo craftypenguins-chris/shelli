@@ -105,10 +105,12 @@ Future lifecycle enhancements in Phase 5.
 
 ### Phase 3 — daemon-managed contexts (IN PROGRESS, P0)
 
-3A/3B initial implementation committed; local and Teleport verification pending.
+3A/3B local and two-session Teleport integration passed on 2026-11-29.
 Guarded custom launchers use @SHELLI_BASH@ for the nonce prompt and explicit
-context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh. Controlled
-transitions and recovery are not shipped yet.
+context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh.
+3C private-daemon access hardening committed; test validation pending.
+See [ACCESS-CONTROL.md](ACCESS-CONTROL.md). Controlled transitions and recovery
+are not shipped yet.
 
 Proposed CLI:
     shelli create dev-user --guarded --expect-host HOST --expect-user USER --cmd '...'
@@ -130,7 +132,12 @@ exec/raw send/clear or other conflicting operations for managed sessions.
 Allow observation through read/info, controlled transition and input APIs.
 Audit existing CLI and MCP bypass paths; shell commands themselves are not
 a privilege sandbox. Guard rejection must be machine readable.
-3C. Implement exclusive transition lease for enter/leave. Check parent before
+3C. Private daemon access hardening (implemented, validation pending):
+validate runtime/data/lock/history/log ownership and modes, reject unsafe
+symlinks/hard links, enforce socket mode 0600 and Linux bidirectional kernel
+peer UID verification. Preserve existing runtime location until explicit XDG
+migration design. No same-UID isolation claim. Tests and security docs required.
+3D. Implement exclusive transition lease for enter/leave. Check parent before
 sending transition, require explicit destination expectations and verify new
 identity (including independently determined Docker identity where feasible).
 Verify root UID and unchanged expected host/namespace for sudo; do not infer
@@ -138,10 +145,13 @@ success from prompt alone. Generic --cmd must be explicit and require reviewed
 destination identity; no arbitrary auto-trust. Keep MFA human-operated, allow
 only scoped interaction needed for authentication; never collect OTPs.
 Leave only after exact parent verification; do not pop stack prematurely.
-3D. Enhance list/info/context output: current/expected host/user, depth, status
+3E. Enhance list/info/context output: current/expected host/user, depth, status
 (unbound, authenticating, ready, executing, transitioning, uncertain, stopped),
 generation and task ID when available. Expose structured JSON.
-3E. Explicit recovery: inspect known identity without running arbitrary
+3F. Privilege authorization expiry and explicit recovery: deny new privileged
+operations after expiry, attempt controlled return only when safe, otherwise
+quarantine or terminate according to policy. No automatic renewal.
+ inspect known identity without running arbitrary
 commands; verify idle shell and expected saved context, require user-approved
 rebind when identity changes, otherwise recreate. Never automatically refresh
 the token after error. Keep a separate session for tasks/logs when desired.
@@ -227,6 +237,9 @@ need not block read-only work once that dependency gate passes.
   socket protocol capability negotiation, explicit older-daemon errors.
 - Separate machine payloads, human output and task metadata; secure local
   history, audit events without secrets, limits and cleanup.
+- Restricted session/profile capabilities and daemon-enforced policy across
+  CLI/MCP; distinguish operational guardrails from true OS isolation.
+  See ACCESS-CONTROL.md.
 - GitHub Actions: Linux Go build/test/race, gofmt/vet, isolated CLI integration,
   standard SSH fixture, repeat flaky/concurrency cases. Optional macOS build
   and tests for upstream compatibility; Linux/Bash first for managed features.
@@ -295,6 +308,9 @@ Explicit human approval for sensitive actions; never fake authorization or
 bypass MFA. Test actual Cursor multi-session troubleshooting, long tasks,
 file inspection/patch, context recovery and native access. Document install,
 upgrade, rollback, security boundaries, limitations and supported platforms.
+Optional brokered deployment with separate OS identities, session ownership,
+delegated capabilities, scoped approvals, revocation and protected audit.
+Do not introduce a network API or same-UID token scheme as a security boundary.
 Maintain draft PR, small reviewable commits and automated regression gates;
 merge/release only after review and evidence.
 
@@ -329,8 +345,9 @@ and earlier research. Use architectural lessons, review licensing before
 copying code/dependencies; preserve MIT licensing. No permanent helper or
 mount required for initial implementation. Select backend after measurement.
 
-Immediate next work: validate Phase 3A/3B with Go and managed-context CLI
-regressions, then implement verified transitions and recovery. Start local CI early.
+Immediate next work: validate Phase 3C access hardening with Go and isolated
+CLI regressions, then implement verified transitions (3D), reporting (3E),
+and authorization expiry/recovery (3F). Start local CI early.
 No filesystem writes, detached task promises or native mounts until their
 prerequisites and acceptance gates pass.
 
