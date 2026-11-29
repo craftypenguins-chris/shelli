@@ -144,8 +144,8 @@ not a reusable live token.
 Managed sessions currently forbid raw send, legacy exec, clear and resize
 while running; stop/kill refuse during a managed command. Force daemon
 shutdown still ends all sessions. Unmanaged sessions remain available.
-MFA approval is external/human; interactive password/OTP forwarding and
-explicit recovery are not implemented. Managed enter/leave are described below.
+MFA approval is external/human; interactive password/OTP forwarding is not
+implemented. Managed enter/leave and explicit recovery are described below.
 Only launchers that preserve the generated PS1 and start interactive Linux
 Bash are supported. The nonce is a readiness aid, not cryptographic proof
 against a malicious remote endpoint. Guarded shell execution still assumes
@@ -213,5 +213,60 @@ Run these after rebuilding and restarting the daemon:
 Tests create disposable shells and never stop a Docker container or alter
 remote files. Record whether Duo was actually observed; success alone does
 not prove MFA. Test denial separately on an authorized disposable session.
-Privilege expiry, explicit recovery, scoped interactive authentication input,
-audit policy and full MCP parity are future work.
+Privilege expiry and restricted explicit recovery are described below. Scoped
+interactive authentication input and full MCP parity remain future work.
+
+## Managed authorization, recovery and audit (Phase 3E/3F)
+
+    shelli list --details
+    shelli context dev-user --json
+    shelli enter dev-user --sudo --fresh-auth --ttl 30m --idle-timeout 10m
+    shelli enter dev-user --docker cp-tools --ttl 15m --idle-timeout 5m
+
+Sudo and Docker entry default to 30 minutes maximum lifetime and 10 minutes
+idle. Overrides are positive whole-second durations up to 24 hours.
+Nested Bash cannot override ancestor limits. The lifetime begins when the
+child is verified; successful operations refresh idle activity, not lifetime.
+Busy time is not idle time. Inspecting status or output does not renew
+authorization. Initial context (even if root) and ordinary nested Bash
+without an elevated ancestor do not have these limits.
+
+Expiry denies admission of new execution/entry, not cancellation of an
+already admitted command, revocation of remote OS authority or guaranteed
+termination. The daemon deliberately retains the expired context; it does
+not silently switch to the parent. Explicit verified leave remains allowed,
+including through descendants of expired contexts. Stop/kill is an alternative
+when idle. Time limits are operational guardrails under the private same-UID
+trust model, not a security sandbox.
+
+The daemon observes child launch completion markers as output arrives.
+Idle unexpected child exit sets uncertain_reason=child_exited even before
+the next command; execution rejects with 125. Inspect the saved stack, review
+the intended ancestor token, then explicitly recover:
+
+    shelli context dev-user --tree
+    shelli context dev-user --json
+    shelli context dev-user --recover --expect-context '<saved-parent-token>' --json
+
+Recovery requires observed completion of every skipped child, exact saved
+prompt, and a fresh guarded identity probe of the selected ancestor. It
+increments generation and never renews expired privilege. It cannot recover
+arbitrary context mismatches, authentication timeouts or uncertain command
+completion. Recreate those sessions. No automatic repinning.
+
+The private security-audit.jsonl file under the runtime directory records
+daemon lifecycle, session creation, context binding, managed execution
+outcomes, raw-input denials, privilege expiry, context loss and transitions/
+recovery. Commands, output, authentication responses and tokens are omitted.
+The log is mode 0600. Startup refuses an unsafe log; write failure is exposed
+as audit_failed in daemon status --json (logging is best effort, not a
+fail-closed audit service). Same-UID logs are not tamper-proof; rotation,
+comprehensive denial/lifecycle audit coverage and separate broker identities
+remain future work.
+
+The existing managed-transitions suite now also checks idle loss/recovery
+locally and real lifetime/idle expiry of disposable Docker exec shells when
+--container is supplied. Go tests include simulated sudo rejection and
+timeout using a fake executable scoped to a disposable local shell; they do
+not assert a real Duo denial. Real denial and timeout still need approved
+manual validation. No new remote file or service modifications are required.
