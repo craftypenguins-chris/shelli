@@ -48,6 +48,8 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	frames map[string]*frameCapture
+	terminalTail string
 	managed *managedContext
 	agentBusy bool
 	agentPoisoned bool
@@ -643,7 +645,7 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 				screen.Write(data)
 			} else {
 				s.mu.Lock()
-				if s.handles[name] == h { storage.Append(name, data); s.observeManagedOutput(h,data) }
+				if s.handles[name] == h { h.observeFrames(data); s.observeManagedOutput(h,data); if err:=storage.Append(name,data); err!=nil { log.Printf("terminal history append failed: %v",err) } }
 				s.mu.Unlock()
 			}
 		}
