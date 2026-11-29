@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"time"
@@ -24,9 +23,13 @@ func NewClientWithSocketPath(path string) *Client {
 }
 
 func (c *Client) EnsureDaemon() error {
-	if c.Ping() {
-		return nil
+	resp, err := c.send(Request{Action:"ping"})
+	if err == nil {
+		if resp.Success { return nil }
+		return fmt.Errorf("daemon ping: %s", resp.Error)
 	}
+	if !daemonAbsent(err) { return err }
+	if c.customSocketPath != "" { return err }
 
 	exePath, err := os.Executable()
 	if err != nil {
@@ -45,21 +48,12 @@ func (c *Client) EnsureDaemon() error {
 	deadline := time.Now().Add(DaemonStartTimeout)
 	for time.Now().Before(deadline) {
 		time.Sleep(DaemonPollInterval)
-		if c.Ping() {
-			return nil
-		}
+		resp, err := c.send(Request{Action:"ping"})
+		if err == nil && resp.Success { return nil }
+		if err != nil && !daemonAbsent(err) { return err }
 	}
 
-	sockPath := ""
-	if sp, err := SocketPath(); err == nil {
-		sockPath = sp
-	}
-	if sockPath != "" {
-		if _, err := os.Stat(sockPath); err == nil {
-			return fmt.Errorf("daemon failed to start within %s. Stale socket found at %s. Try: rm %s && shelli daemon", DaemonStartTimeout, sockPath, sockPath)
-		}
-	}
-	return fmt.Errorf("daemon failed to start within %s. Socket: %s. Try: rm %s && shelli daemon", DaemonStartTimeout, sockPath, sockPath)
+	return fmt.Errorf("daemon failed to start within %s; run shelli daemon in foreground for diagnostics", DaemonStartTimeout)
 }
 
 func (c *Client) Ping() bool {
@@ -464,7 +458,7 @@ func (c *Client) send(req Request) (*Response, error) {
 			return nil, err
 		}
 	}
-	conn, err := net.Dial("unix", sockPath)
+	conn, err := DialPrivateSocket(sockPath, ClientDeadline)
 	if err != nil {
 		return nil, err
 	}
