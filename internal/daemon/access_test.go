@@ -9,7 +9,7 @@ import (
 )
 
 func TestPrivateDirectoryValidation(t *testing.T) {
-	base := t.TempDir()
+	base := privateTestDir(t)
 	private := filepath.Join(base,"private")
 	if err := EnsurePrivateDir(private); err != nil { t.Fatal(err) }
 	if err := EnsurePrivateDir(private); err != nil { t.Fatal(err) }
@@ -29,7 +29,7 @@ func TestPrivateDirectoryValidation(t *testing.T) {
 }
 
 func TestPrivateFileRejectsUnsafeInodesBeforeTruncation(t *testing.T) {
-	base := t.TempDir()
+	base := privateTestDir(t)
 	target := filepath.Join(base,"target")
 	if err := os.WriteFile(target,[]byte("preserve"),0600); err != nil { t.Fatal(err) }
 	alias := filepath.Join(base,"symlink")
@@ -61,7 +61,7 @@ func TestPrivateSocketAndStartupRefusal(t *testing.T) {
 	info,err := os.Lstat(path)
 	if err != nil || info.Mode().Perm() != 0600 || info.Mode()&os.ModeSocket == 0 { t.Fatalf("socket mode: %v %v",info,err) }
 	if !c.Ping() { t.Fatal("same UID rejected") }
-	base := t.TempDir()
+	base := privateTestDir(t)
 	regular := filepath.Join(base,"shelli.sock")
 	if err := os.WriteFile(regular,[]byte("do not unlink"),0600); err != nil { t.Fatal(err) }
 	s,err := NewServer(WithSocketDir(base),WithStorage(NewMemoryStorage(1024)))
@@ -82,7 +82,7 @@ func TestPrivateSocketAndStartupRefusal(t *testing.T) {
 }
 
 func TestFileStorageRejectsUnsafeHistory(t *testing.T) {
-	base := t.TempDir()
+	base := privateTestDir(t)
 	path := filepath.Join(base,"history.out")
 	target := filepath.Join(base,"unrelated")
 	if err := os.WriteFile(target,[]byte("unchanged"),0600); err != nil { t.Fatal(err) }
