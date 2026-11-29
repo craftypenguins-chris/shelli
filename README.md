@@ -18,6 +18,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License"></a>
 </p>
 
+## Development roadmap
+
+The [master development roadmap](docs/DEVELOPMENT-ROADMAP.md) covers the agent-execution branch, managed contexts, tasks, remote filesystems, reliability and Cursor/MCP integration. See [current agent execution documentation](docs/AGENT-EXECUTION.md) for implemented commands and [remote filesystem design](docs/REMOTE-FILESYSTEM-PLAN.md) for proposed filesystem details.
+
 ## Installation
 
 ### Homebrew (macOS/Linux)
