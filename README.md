@@ -20,7 +20,7 @@
 
 ## Development roadmap
 
-The [master development roadmap](docs/DEVELOPMENT-ROADMAP.md) covers the agent-execution branch, managed contexts, tasks, remote filesystems, reliability and Cursor/MCP integration. See [current agent execution documentation](docs/AGENT-EXECUTION.md) for implemented commands and [remote filesystem design](docs/REMOTE-FILESYSTEM-PLAN.md) for proposed filesystem details.
+The [master development roadmap](docs/DEVELOPMENT-ROADMAP.md) covers the agent-execution branch, managed contexts, tasks, remote filesystems, reliability and Cursor/MCP integration. See [current agent execution documentation](docs/AGENT-EXECUTION.md) for implemented commands and [remote filesystem design](docs/REMOTE-FILESYSTEM-PLAN.md) for proposed filesystem details. See [access control and security](docs/ACCESS-CONTROL.md) for the private-daemon threat model, upgrade requirements and planned authorization policies.
 
 ## Installation
 
