@@ -158,7 +158,7 @@ func (s *Server) handleTransition(req Request) Response {
 	}
 	h.agentBusy=true
 	if !leaving { touchContexts(m,time.Now()) }
-	s.auditLocked(h,"context_transition","requested_"+kind)
+	if leaving { s.auditLocked(h,"context_transition","requested_leave") } else { s.auditLocked(h,"context_transition","requested_"+kind) }
 	m.transition="transitioning"
 	if kind=="sudo" { m.transition="authentication_pending" }
 	l:=transitionLease{s:s,h:h,p:h.pty,name:req.Name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
@@ -169,6 +169,7 @@ func (s *Server) handleTransition(req Request) Response {
 	defer func(){
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if safe { touchContexts(m,time.Now()) }
 		h.agentBusy=false
 		m.transition=""
 		if !safe { h.agentPoisoned=true; m.uncertainReason="transition_uncertain" }
