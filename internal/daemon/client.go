@@ -463,7 +463,11 @@ func (c *Client) send(req Request) (*Response, error) {
 	}
 	defer conn.Close()
 
-	conn.SetDeadline(time.Now().Add(ClientDeadline))
+	deadline := ClientDeadline
+	if req.Action == "shell-exec" {
+		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
+	}
+	conn.SetDeadline(time.Now().Add(deadline))
 
 	req.Version = ProtocolVersion
 
