@@ -1,6 +1,6 @@
 # Access control and security model
 
-Status: Phase 3C private-daemon hardening implemented; validation pending.
+Status: Phase 3C local and Teleport regressions passed; distinct-UID test pending.
 This is not a multi-user authorization broker or an agent sandbox.
 
 ## Default private daemon
