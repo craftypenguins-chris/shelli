@@ -17,6 +17,8 @@ type ShellResult struct {
 	ExitCode int `json:"exit_code"`
 	Completed bool `json:"completed"`
 	GuardRejected bool `json:"guard_rejected,omitempty"`
+	OutputTruncated bool `json:"output_truncated,omitempty"`
+	DroppedBytes int64 `json:"dropped_bytes,omitempty"`
 }
 
 // bashQuote encodes input on a single physical terminal line.
@@ -143,8 +145,7 @@ func (s *Server) handleShellExec(req Request) Response {
 			s.mu.Unlock()
 			return Response{Error: "binding requires an unbound guarded session"}
 		}
-		raw, err := s.storage.ReadAll(req.Name)
-		if err != nil || !managedPromptReady(string(raw), h.managed.prompt) {
+		if !managedPromptReady(h.terminalTail, h.managed.prompt) {
 			s.mu.Unlock()
 			return Response{Error: "guarded Bash not ready; inspect session output and complete authentication before binding"}
 		}
@@ -171,11 +172,13 @@ func (s *Server) handleShellExec(req Request) Response {
 	var active ContextFrame
 	if h.managed != nil && !binding && len(h.managed.stack)>0 { active=h.managed.stack[len(h.managed.stack)-1] }
 	h.agentBusy = true
+	capture:=h.registerFrame(id,maxFrameOutput)
 	p := h.pty
 	s.mu.Unlock()
 	completed := false
 	defer func() {
 		s.mu.Lock()
+		delete(h.frames,id)
 		h.agentBusy = false
 		if !completed {
 			h.agentPoisoned = true
@@ -195,10 +198,8 @@ func (s *Server) handleShellExec(req Request) Response {
 				s.mu.Unlock()
 				return Response{Error:"session stopped before command was sent"}
 			}
-			raw,err:=s.storage.ReadAll(req.Name)
-			if err!=nil { s.mu.Unlock(); return Response{Error:err.Error()} }
 			if active.enterID!="" {
-				if _,done:=parseShellFrame(string(raw),active.enterID); done {
+				if childEnded(h.managed) {
 					h.agentPoisoned=true
 					h.managed.uncertainReason="child_exited"
 					completed=true
@@ -206,7 +207,7 @@ func (s *Server) handleShellExec(req Request) Response {
 					return Response{Success:true,Data:ShellResult{Completed:true,GuardRejected:true,ExitCode:125}}
 				}
 			}
-			ready:=managedPromptReady(string(raw),active.prompt)
+			ready:=managedPromptReady(h.terminalTail,active.prompt)
 			s.mu.Unlock()
 			if ready { break }
 			if !time.Now().Before(readyDeadline) { return Response{Error:"expected managed Bash prompt not observed; command not sent; recreate session"} }
@@ -231,15 +232,15 @@ func (s *Server) handleShellExec(req Request) Response {
 		s.mu.Lock()
 		same := s.handles[req.Name] == h
 		running := h.state == StateRunning
+		completed = capture.done
+		if completed || !same || !running || !time.Now().Before(deadline) {
+			result = capture.result()
+		}
 		s.mu.Unlock()
 		if !same {
+			completed=false
 			return Response{Error: "session replaced; remote outcome uncertain", Data: result}
 		}
-		raw, err := s.storage.ReadAll(req.Name)
-		if err != nil {
-			return Response{Error: err.Error(), Data: result}
-		}
-		result, completed = parseShellFrame(string(raw), id)
 		if completed {
 			s.mu.Lock()
 			if s.handles[req.Name] != h || h.state != StateRunning {
@@ -249,7 +250,7 @@ func (s *Server) handleShellExec(req Request) Response {
 			if h.managed != nil && result.GuardRejected { h.agentPoisoned = true; h.managed.uncertainReason="guard_rejected"; s.auditLocked(h,"exec","guard_rejected") }
 			if binding {
 				token := strings.TrimSpace(result.Output)
-				if result.GuardRejected || result.ExitCode != 0 || !validManagedToken(token, h.managed.expectedHost, h.managed.expectedUser) {
+				if result.GuardRejected || result.OutputTruncated || result.ExitCode != 0 || !validManagedToken(token, h.managed.expectedHost, h.managed.expectedUser) {
 					h.agentPoisoned = true
 					s.mu.Unlock()
 					return Response{Error: "initial identity verification failed; recreate guarded session"}
