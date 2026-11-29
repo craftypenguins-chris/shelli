@@ -34,6 +34,7 @@ var (
 	execStripAnsiFlag bool
 	execJsonFlag      bool
 	execShellFlag bool
+	execDetachFlag bool
 	execExpectHost string
 	execExpectUser string
 	execExpectContext string
@@ -43,6 +44,7 @@ func init() {
 	execCmd.Flags().StringVar(&execExpectHost, "expect-host", "", "Require exact remote hostname")
 	execCmd.Flags().StringVar(&execExpectUser, "expect-user", "", "Require exact effective remote username")
 	execCmd.Flags().StringVar(&execExpectContext, "expect-context", "", "Require exact shelli context token")
+	execCmd.Flags().BoolVar(&execDetachFlag,"detach",false,"Start a daemon-owned task in a bound guarded session")
 	execCmd.Flags().BoolVar(&execShellFlag, "shell", false, "Wait for Bash completion and propagate remote exit status")
 	execCmd.Flags().StringVar(&execWaitFlag, "wait", "", "Wait for regex pattern match")
 	execCmd.Flags().IntVar(&execSettleFlag, "settle", 500, "Wait for N ms of silence (default 500)")
@@ -52,6 +54,8 @@ func init() {
 }
 
 func runExec(cmd *cobra.Command, args []string) error {
+	if execDetachFlag && !execShellFlag { return fmt.Errorf("--detach requires --shell") }
+	if execDetachFlag && execStripAnsiFlag { return fmt.Errorf("use task output for output formatting") }
 	name := args[0]
 	input := strings.Join(args[1:], " ")
 
@@ -83,6 +87,13 @@ func runExec(cmd *cobra.Command, args []string) error {
 		timeout := execTimeoutFlag
 		if !cmd.Flags().Changed("timeout") {
 			timeout = 300
+		}
+		if execDetachFlag {
+			status,err:=client.StartTask(name,input,timeout,guard)
+			if err!=nil { return err }
+			if execJsonFlag { return printTaskJSON(status) }
+			fmt.Println(status.ID)
+			return nil
 		}
 		result, err := client.ShellExecGuarded(name, input, timeout, guard)
 		if result != nil {
