@@ -16,12 +16,23 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect_fail() { if "$@" >/dev/null 2>&1; then fail "unexpected success: $*"; fi; }
-host=$(hostname); user=$(id -un)
+host=$(hostname); user=$(id -un); target=
+while (($#)); do
+  case "$1" in
+    --teleport) target=$2; shift 2 ;;
+    --expect-host) host=$2; shift 2 ;;
+    --expect-user) user=$2; shift 2 ;;
+    *) fail "unknown argument $1" ;;
+  esac
+done
+[[ -z $target || $target =~ ^[a-zA-Z0-9_.-]+$ ]] || fail "invalid Teleport target"
+opts=(--guarded --expect-host "$host" --expect-user "$user")
+if [[ -n $target ]]; then opts+=(--cmd "tsh ssh -tt $target @SHELLI_BASH@"); fi
 "$bin" daemon start
 for name in task-a task-b; do
-  "$bin" create "$name" --guarded --expect-host "$host" --expect-user "$user"
+  "$bin" create "$name" "${opts[@]}"
   bound=0
-  deadline=$((SECONDS+15))
+  deadline=$((SECONDS+90))
   while ((SECONDS<deadline)); do
     if out=$("$bin" context "$name" --bind --json 2>&1); then bound=1; break; fi
     [[ $out == *'guarded Bash not ready'* ]] || fail "$out"
@@ -29,7 +40,7 @@ for name in task-a task-b; do
   done
   ((bound)) || fail "not bound"
 done
-id=$("$bin" exec task-a --shell --detach 'cd /; export TASK_STATE=ok; printf first; sleep 5; printf last; exit_code=7; (exit "$exit_code")')
+id=$("$bin" exec task-a --shell --detach 'cd /; export TASK_STATE=ok; printf first; sleep 8; printf last; exit_code=7; (exit "$exit_code")')
 [[ $id =~ ^[a-f0-9]{32}$ ]] || fail "invalid ID: $id"
 expect_fail "$bin" exec task-a --shell --detach true
 expect_fail "$bin" exec task-a --shell true
@@ -41,7 +52,8 @@ other=$("$bin" exec task-b --shell --detach 'printf other')
 expect_fail "$bin" task wait "$id" --timeout 1
 status=$("$bin" task status "$id" --json)
 [[ $status == *'"state": "running"'* ]] || fail "observer timeout stopped task"
-[[ $("$bin" task output "$id") == first ]] || fail "live output missing"
+partial=$("$bin" task output "$id")
+[[ $partial == first ]] || fail "live output missing: $partial"
 set +e
 "$bin" task wait "$id" --json
 rc=$?
