@@ -69,6 +69,8 @@ type Server struct {
 	handles map[string]*sessionHandle
 	stopping bool
 	shutdownOnce sync.Once
+	auditFile *os.File
+	auditFailed bool
 
 	socketDir string
 	storage   OutputStorage
@@ -198,8 +200,13 @@ func (s *Server) Start() error {
 	if err := os.Chmod(sockPath, 0600); err != nil { listener.Close(); return err }
 	s.mu.Lock()
 	if s.stopping { s.mu.Unlock(); listener.Close(); return fmt.Errorf("daemon is shutting down") }
+	audit,err:=s.openAudit()
+	if err!=nil { s.mu.Unlock(); listener.Close(); return fmt.Errorf("open security audit: %w",err) }
+	s.auditFile=audit
 	s.listener = listener
+	s.auditLocked(nil,"daemon_start","success")
 	s.mu.Unlock()
+	go s.monitorManaged()
 
 	if s.stoppedTTL > 0 {
 		go s.runCleanup()
@@ -261,6 +268,8 @@ func (s *Server) shutdown() {
 	defer s.mu.Unlock()
 
 	s.stopping = true
+	s.auditLocked(nil,"daemon_shutdown","requested")
+	if s.auditFile!=nil { s.auditFile.Close(); s.auditFile=nil }
 	close(s.cleanupStopChan)
 
 	for _, h := range s.handles {
@@ -295,6 +304,8 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	IdleSeconds int `json:"idle_seconds,omitempty"`
 	FreshAuth bool `json:"fresh_auth,omitempty"`
 	Force bool `json:"force,omitempty"`
 	ExpectHost string `json:"expect_host,omitempty"`
@@ -362,6 +373,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleCreate(req)
 	case "context-bind":
 		resp = s.handleShellExec(req)
+	case "context-recover":
+		resp = s.handleRecover(req)
 	case "context-enter", "context-leave":
 		resp = s.handleTransition(req)
 	case "context-managed":
@@ -555,6 +568,7 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	s.handles[req.Name] = h
+	s.auditLocked(h,"session_create","success")
 
 	go s.captureOutput(req.Name, h)
 
@@ -629,7 +643,7 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 				screen.Write(data)
 			} else {
 				s.mu.Lock()
-				if s.handles[name] == h { storage.Append(name, data) }
+				if s.handles[name] == h { storage.Append(name, data); s.observeManagedOutput(h,data) }
 				s.mu.Unlock()
 			}
 		}
@@ -652,6 +666,7 @@ func (s *Server) handleList() Response {
 
 	result := make([]SessionInfo, 0, len(s.handles))
 	for _, h := range s.handles {
+		s.refreshManagedLocked(h,time.Now())
 		info := SessionInfo{
 			Managed: managedStatus(h),
 			Name:      h.name,
@@ -980,6 +995,7 @@ func (s *Server) handleSend(req Request) Response {
 		return Response{Success: false, Error: fmt.Sprintf("session %q is stopped", req.Name)}
 	}
 	if h.managed != nil {
+		s.auditLocked(h,"raw_input","denied")
 		s.mu.Unlock()
 		return Response{Error: "raw input and legacy exec are disabled for guarded sessions"}
 	}
