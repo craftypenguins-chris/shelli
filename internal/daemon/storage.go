@@ -10,6 +10,10 @@ const (
 )
 
 type SessionMeta struct {
+	Managed bool `json:"managed,omitempty"`
+	InstanceID string `json:"instance_id,omitempty"`
+	ExpectedHost string `json:"expected_host,omitempty"`
+	ExpectedUser string `json:"expected_user,omitempty"`
 	Name      string       `json:"name"`
 	Command   string       `json:"command"`
 	PID       int          `json:"pid"`
