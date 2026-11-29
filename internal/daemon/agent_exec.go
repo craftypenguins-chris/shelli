@@ -101,8 +101,10 @@ func parseShellFrame(raw, id string) (ShellResult, bool) {
 // An ambiguous failure poisons framed execution until the session is recreated.
 func (s *Server) handleShellExec(req Request) Response {
 	detached:=req.Action=="task-start"
-	if req.TimeoutSec < 1 || req.TimeoutSec > 3600 {
-		return Response{Error: "shell timeout must be between 1 and 3600 seconds"}
+	limit:=3600
+	if detached { limit=86400 }
+	if req.TimeoutSec < 1 || req.TimeoutSec > limit {
+		return Response{Error: fmt.Sprintf("shell timeout must be between 1 and %d seconds",limit)}
 	}
 	if strings.ContainsRune(req.Input, 0) {
 		return Response{Error: "NUL is not supported in shell input"}
