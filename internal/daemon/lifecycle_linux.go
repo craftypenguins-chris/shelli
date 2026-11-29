@@ -21,9 +21,10 @@ func (c *Client) stopLegacyDaemon() error {
 		path, err = SocketPath()
 		if err != nil { return err }
 	}
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name:path, Net:"unix"})
+	verified, err := DialPrivateSocket(path, ClientDeadline)
 	if err != nil { return err }
-	defer conn.Close()
+	defer verified.Close()
+	conn := verified.(*net.UnixConn)
 	raw, err := conn.SyscallConn()
 	if err != nil { return err }
 	var cred *unix.Ucred
@@ -32,7 +33,7 @@ func (c *Client) stopLegacyDaemon() error {
 		cred, peerErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil { return err }
 	if peerErr != nil { return peerErr }
-	if cred == nil || cred.Uid != uint32(os.Getuid()) || cred.Pid <= 1 || int(cred.Pid) == os.Getpid() {
+	if cred == nil || cred.Uid != uint32(os.Geteuid()) || cred.Pid <= 1 || int(cred.Pid) == os.Getpid() {
 		return fmt.Errorf("unexpected daemon socket peer")
 	}
 	pidfd, err := unix.PidfdOpen(int(cred.Pid), 0)
