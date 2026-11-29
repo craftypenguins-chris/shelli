@@ -122,9 +122,20 @@ func (s *Server) handleShellExec(req Request) Response {
 		s.mu.Unlock()
 		return Response{Error: "shell execution requires a running non-TUI Bash session"}
 	}
+	s.refreshManagedLocked(h,time.Now())
+	if !h.agentBusy && h.agentPoisoned && h.managed!=nil && h.managed.uncertainReason=="child_exited" {
+		s.auditLocked(h,"exec","denied_child_exited")
+		s.mu.Unlock()
+		return Response{Success:true,Data:ShellResult{Completed:true,GuardRejected:true,ExitCode:125}}
+	}
 	if h.agentBusy || h.agentPoisoned {
 		s.mu.Unlock()
 		return Response{Error: "session busy or completion uncertain; recreate uncertain sessions"}
+	}
+	if h.managed!=nil && h.managed.expiryReason!="" {
+		s.auditLocked(h,"exec","denied_privilege_expired")
+		s.mu.Unlock()
+		return Response{Error:"privileged context expired; explicitly leave or close session; command not sent"}
 	}
 	binding := req.Action == "context-bind"
 	if binding {
@@ -168,7 +179,9 @@ func (s *Server) handleShellExec(req Request) Response {
 		h.agentBusy = false
 		if !completed {
 			h.agentPoisoned = true
+			if h.managed!=nil && h.managed.uncertainReason=="" { h.managed.uncertainReason="command_uncertain"; s.auditLocked(h,"exec","uncertain") }
 		}
+		s.refreshManagedLocked(h,time.Now())
 		s.mu.Unlock()
 	}()
 
@@ -187,6 +200,7 @@ func (s *Server) handleShellExec(req Request) Response {
 			if active.enterID!="" {
 				if _,done:=parseShellFrame(string(raw),active.enterID); done {
 					h.agentPoisoned=true
+					h.managed.uncertainReason="child_exited"
 					completed=true
 					s.mu.Unlock()
 					return Response{Success:true,Data:ShellResult{Completed:true,GuardRejected:true,ExitCode:125}}
@@ -199,6 +213,13 @@ func (s *Server) handleShellExec(req Request) Response {
 			time.Sleep(50*time.Millisecond)
 		}
 	}
+	s.mu.Lock()
+	if h.managed!=nil {
+		s.refreshManagedLocked(h,time.Now())
+		if h.managed.expiryReason!="" { completed=true; s.auditLocked(h,"exec","denied_privilege_expired"); s.mu.Unlock(); return Response{Error:"privileged context expired; command not sent"} }
+		touchContexts(h.managed,time.Now())
+	}
+	s.mu.Unlock()
 	if _, err := p.File().WriteString(wire); err != nil {
 		return Response{Error: err.Error()}
 	}
@@ -223,7 +244,7 @@ func (s *Server) handleShellExec(req Request) Response {
 				s.mu.Unlock()
 				return Response{Error: "session stopped or replaced; outcome uncertain", Data:result}
 			}
-			if h.managed != nil && result.GuardRejected { h.agentPoisoned = true }
+			if h.managed != nil && result.GuardRejected { h.agentPoisoned = true; h.managed.uncertainReason="guard_rejected"; s.auditLocked(h,"exec","guard_rejected") }
 			if binding {
 				token := strings.TrimSpace(result.Output)
 				if result.GuardRejected || result.ExitCode != 0 || !validManagedToken(token, h.managed.expectedHost, h.managed.expectedUser) {
@@ -234,11 +255,13 @@ func (s *Server) handleShellExec(req Request) Response {
 				h.managed.token = token
 				h.managed.generation = 1
 				h.managed.stack = []ContextFrame{contextFrame("initial","",token,h.managed.prompt,"")}
+				s.auditLocked(h,"context_bind","verified")
 				status := managedStatus(h)
 				status.State = "ready"
 				s.mu.Unlock()
 				return Response{Success:true, Data:status}
 			}
+			if h.managed!=nil && !result.GuardRejected { touchContexts(h.managed,time.Now()); s.auditLocked(h,"exec",fmt.Sprintf("exit_%d",result.ExitCode)) }
 			s.mu.Unlock()
 			return Response{Success: true, Data: result}
 		}
