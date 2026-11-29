@@ -704,16 +704,12 @@ func (s *Server) handleRead(req Request) Response {
 	sessState := h.state
 	screen := h.screen
 	storage := s.storage
-	s.mu.Unlock()
-
 	if screen != nil {
+		s.mu.Unlock()
 		return s.handleReadTUI(req, h, screen)
 	}
-
-	meta, err := storage.LoadMeta(req.Name)
-	if err != nil {
-		return Response{Success: false, Error: fmt.Sprintf("load meta: %v", err)}
-	}
+	// Keep the session identity stable through the storage transaction.
+	defer s.mu.Unlock()
 
 	mode := req.Mode
 	if mode == "" {
@@ -722,43 +718,13 @@ func (s *Server) handleRead(req Request) Response {
 
 	var result string
 	var totalLen int64
+	var dropped int64
 
 	switch mode {
 	case ReadModeNew:
-		totalLen, err = storage.Size(req.Name)
-		if err != nil {
-			return Response{Success: false, Error: fmt.Sprintf("get size: %v", err)}
-		}
-
-		readPos := meta.ReadPos
-		if req.Cursor != "" {
-			if meta.Cursors == nil {
-				readPos = 0
-			} else {
-				readPos = meta.Cursors[req.Cursor]
-			}
-		}
-
-		if readPos >= totalLen {
-			result = ""
-		} else {
-			output, err := storage.ReadFrom(req.Name, readPos)
-			if err != nil {
-				return Response{Success: false, Error: fmt.Sprintf("read output: %v", err)}
-			}
-			result = string(output)
-		}
-
-		storage.UpdateMeta(req.Name, func(m *SessionMeta) {
-			if req.Cursor != "" {
-				if m.Cursors == nil {
-					m.Cursors = make(map[string]int64)
-				}
-				m.Cursors[req.Cursor] = totalLen
-			} else {
-				m.ReadPos = totalLen
-			}
-		})
+		chunk,err:=storage.ReadNew(req.Name,req.Cursor)
+		if err!=nil { return Response{Error:fmt.Sprintf("read cursor: %v",err)} }
+		result,totalLen,dropped=string(chunk.Data),chunk.Position,chunk.DroppedBytes
 	default:
 		output, err := storage.ReadAll(req.Name)
 		if err != nil {
@@ -775,6 +741,7 @@ func (s *Server) handleRead(req Request) Response {
 	return Response{Success: true, Data: map[string]interface{}{
 		"output":   result,
 		"position": totalLen,
+		"dropped_bytes": dropped,
 		"state":    sessState,
 	}}
 }
