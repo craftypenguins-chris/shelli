@@ -70,15 +70,19 @@ if ((sudo_mode)); then
   if ((fresh)); then sudo_opts+=(--fresh-auth); fi
   echo "Requesting sudo on approved target; approve Duo externally if prompted."
   "$bin" enter "$name" "${sudo_opts[@]}"
-  [[ $("$bin" exec "$name" --shell 'id -u') == 0 ]] || fail "not root"
+  # PTY output uses CRLF; command substitution removes LF but not CR.
+  # Normalize terminal output for scalar assertions, not in the execution API.
+  actual_uid=$("$bin" exec "$name" --shell --strip-ansi 'id -u') || fail "root identity command failed"
+  [[ $actual_uid == 0 ]] || fail "expected root UID 0, got $(printf '%q' "$actual_uid")"
   echo "PASS: root identity verified (MFA occurrence is not inferred)"
 fi
 parent=$("$bin" context "$name")
 if [[ -n $container ]]; then
   [[ $container =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail "invalid container name"
-  expected=$("$bin" exec "$name" --shell "command docker exec $container hostname")
+  expected=$("$bin" exec "$name" --shell --strip-ansi "command docker exec $container hostname") || fail "Docker hostname probe failed"
   "$bin" enter "$name" --docker "$container"
-  [[ $("$bin" exec "$name" --shell hostname) == "$expected" ]] || fail "unexpected container hostname"
+  actual_host=$("$bin" exec "$name" --shell --strip-ansi hostname) || fail "container hostname command failed"
+  [[ -n $expected && $actual_host == "$expected" ]] || fail "expected container hostname $(printf '%q' "$expected"), got $(printf '%q' "$actual_host")"
   "$bin" context "$name" --tree
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
@@ -87,7 +91,8 @@ fi
 if ((sudo_mode)); then
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$initial" ]] || fail "wrong sudo parent restored"
-  [[ $("$bin" exec "$name" --shell 'id -un') == "$user" ]] || fail "unexpected parent user"
+  actual_user=$("$bin" exec "$name" --shell --strip-ansi 'id -un') || fail "parent identity command failed"
+  [[ $actual_user == "$user" ]] || fail "expected parent user $(printf '%q' "$user"), got $(printf '%q' "$actual_user")"
   echo "PASS: sudo parent restored"
 fi
 # Only exit a disposable nested Bash, never the container or remote service.
