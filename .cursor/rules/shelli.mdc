@@ -11,3 +11,16 @@ or disconnected command; its effects may already have occurred.
 Do not run parallel commands, raw input, clear or kill against an active session.
 Do not use framed mode for interactive prompts or TUIs.
 Request approval for destructive operations.
+
+For guarded execution, first inspect the explicitly approved session with
+shelli context SESSION --json. Obtain the token with shelli context SESSION,
+verify it matches the inspected identity, and retain that token for commands
+in that context. Use --expect-context TOKEN on every --shell invocation;
+also use --expect-host and --expect-user when known. Never automatically
+refresh a token on mismatch. A guard rejection (exit 125, guard_rejected=true
+in JSON) means the requested command was not executed. Investigate the
+unexpected context and ask for approval before changing execution context.
+For sudo or container transitions, use raw send only with explicit approval;
+wait for authentication and the shell prompt, inspect the new identity,
+and establish a new trusted token. After exit, verify the expected parent
+context before continuing. Leave elevated shells when finished.
