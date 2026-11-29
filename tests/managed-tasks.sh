@@ -63,6 +63,42 @@ set -e
 [[ $("$bin" task output "$id") == firstlast ]] || fail "second observer consumed output"
 [[ $("$bin" exec task-a --shell 'printf "%s:%s" "$PWD" "$TASK_STATE"') == /:ok ]] || fail "shell state lost"
 echo "PASS: detached execution, observer timeout, parallel sessions and known exit code"
+# A follower is an observer, not the owner. Interrupt it, then attach two
+# independent readers and verify that each receives the complete capture.
+stream=$("$bin" exec task-a --shell --detach --timeout 86400 'printf first; sleep 6; printf last')
+set +e
+timeout --signal=INT 1 "$bin" task output "$stream" --follow >"$TMPDIR/interrupted.out" 2>"$TMPDIR/interrupted.err"
+rc=$?
+set -e
+[[ $rc == 124 ]] || fail "unexpected interrupt observer status $rc"
+status=$("$bin" task status "$stream" --json)
+[[ $status == *'"state": "running"'* ]] || fail "interrupted follower stopped task"
+"$bin" task output "$stream" --follow >"$TMPDIR/follower-a" &
+a_pid=$!
+"$bin" task output "$stream" --follow >"$TMPDIR/follower-b" &
+b_pid=$!
+wait "$a_pid"
+wait "$b_pid"
+[[ $(cat "$TMPDIR/follower-a") == firstlast && $(cat "$TMPDIR/follower-b") == firstlast ]] || fail "independent follower output"
+"$bin" task wait "$stream"
+set +e
+combined=$("$bin" exec task-a --shell --follow 'printf combined; (exit 23)')
+rc=$?
+set -e
+[[ $rc == 23 && $combined == combined ]] || fail "combined exec status/output"
+echo "PASS: independent streaming readers, observer interrupt and combined execution"
+# The large output case is local only; the remote fixture need not transmit
+# megabytes of dummy data or expand its Teleport session recordings.
+if [[ -z $target ]]; then
+  big=$("$bin" exec task-a --shell --detach 'head -c 8388613 /dev/zero | tr "\000" x; printf END')
+  "$bin" task wait "$big"
+  page=$("$bin" task output "$big" --json)
+  [[ $page == *'"lost_bytes": 8'* && $page == *'"start_offset": 8'* ]] || fail "missing loss metadata"
+  "$bin" task output "$big" --raw >"$TMPDIR/rolling.out" 2>"$TMPDIR/rolling.err"
+  [[ $(wc -c <"$TMPDIR/rolling.out") == 8388608 && $(tail -c 3 "$TMPDIR/rolling.out") == END ]] || fail "rolling output window"
+  grep -q 'missed 8 bytes' "$TMPDIR/rolling.err" || fail "missing observer loss warning"
+  echo "PASS: rolling capture retains latest output and reports evicted bytes"
+fi
 pending=$("$bin" exec task-a --shell --detach 'sleep 30')
 "$bin" daemon restart --force
 status=$("$bin" task status "$pending" --json)
