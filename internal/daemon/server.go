@@ -269,6 +269,9 @@ func (s *Server) Shutdown() {
 }
 
 type Request struct {
+	ExpectHost string `json:"expect_host,omitempty"`
+	ExpectUser string `json:"expect_user,omitempty"`
+	ExpectContext string `json:"expect_context,omitempty"`
 	Version    int      `json:"version,omitempty"`
 	Action     string   `json:"action"`
 	Name       string   `json:"name,omitempty"`
@@ -331,7 +334,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleList()
 	case "read":
 		resp = s.handleRead(req)
-	case "shell-exec":
+	case "shell-exec", "shell-exec-guarded":
 		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
