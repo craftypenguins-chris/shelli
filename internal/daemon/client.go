@@ -124,34 +124,7 @@ func (c *Client) List() ([]SessionInfo, error) {
 }
 
 func (c *Client) Read(name, mode string, headLines, tailLines int) (string, int, error) {
-	resp, err := c.send(Request{
-		Action:    "read",
-		Name:      name,
-		Mode:      mode,
-		HeadLines: headLines,
-		TailLines: tailLines,
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	if !resp.Success {
-		return "", 0, fmt.Errorf("%s", resp.Error)
-	}
-
-	data, err := extractMapData(resp)
-	if err != nil {
-		return "", 0, err
-	}
-
-	output, ok := data["output"].(string)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid output field")
-	}
-	posFloat, ok := data["position"].(float64)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid position field")
-	}
-	return output, int(posFloat), nil
+	return c.ReadWithCursor(name,mode,"",headLines,tailLines)
 }
 
 func (c *Client) Snapshot(name string, settleMs, timeoutSec, headLines, tailLines int) (string, int, error) {
@@ -343,36 +316,31 @@ func (c *Client) Search(req SearchRequest) (*SearchResponse, error) {
 	return &result, nil
 }
 
-func (c *Client) ReadWithCursor(name, mode, cursor string, headLines, tailLines int) (string, int, error) {
-	resp, err := c.send(Request{
-		Action:    "read",
-		Name:      name,
-		Mode:      mode,
-		Cursor:    cursor,
-		HeadLines: headLines,
-		TailLines: tailLines,
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	if !resp.Success {
-		return "", 0, fmt.Errorf("%s", resp.Error)
-	}
+// ReadResult reports bytes evicted before this cursor consumed them.
+// Position remains the offset in retained terminal history for compatibility.
+type ReadResult struct {
+	Output string `json:"output"`
+	Position int `json:"position"`
+	DroppedBytes int64 `json:"dropped_bytes,omitempty"`
+}
 
-	data, err := extractMapData(resp)
-	if err != nil {
-		return "", 0, err
-	}
+func (c *Client) ReadChunk(name,mode,cursor string,headLines,tailLines int) (ReadResult,error) {
+	resp,err:=c.send(Request{Action:"read",Name:name,Mode:mode,Cursor:cursor,HeadLines:headLines,TailLines:tailLines})
+	if err!=nil { return ReadResult{},err }
+	if !resp.Success { return ReadResult{},fmt.Errorf("%s",resp.Error) }
+	data,err:=extractMapData(resp)
+	if err!=nil { return ReadResult{},err }
+	output,ok:=data["output"].(string)
+	if !ok { return ReadResult{},fmt.Errorf("missing or invalid output field") }
+	pos,ok:=data["position"].(float64)
+	if !ok { return ReadResult{},fmt.Errorf("missing or invalid position field") }
+	dropped,_:=data["dropped_bytes"].(float64)
+	return ReadResult{Output:output,Position:int(pos),DroppedBytes:int64(dropped)},nil
+}
 
-	output, ok := data["output"].(string)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid output field")
-	}
-	posFloat, ok := data["position"].(float64)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid position field")
-	}
-	return output, int(posFloat), nil
+func (c *Client) ReadWithCursor(name,mode,cursor string,headLines,tailLines int) (string,int,error) {
+	chunk,err:=c.ReadChunk(name,mode,cursor,headLines,tailLines)
+	return chunk.Output,chunk.Position,err
 }
 
 func (c *Client) Size(name string) (int, error) {
