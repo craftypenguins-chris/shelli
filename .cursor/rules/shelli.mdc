@@ -24,3 +24,16 @@ For sudo or container transitions, use raw send only with explicit approval;
 wait for authentication and the shell prompt, inspect the new identity,
 and establish a new trusted token. After exit, verify the expected parent
 context before continuing. Leave elevated shells when finished.
+
+For new managed sessions (experimental), prefer:
+shelli create SESSION --guarded --expect-host HOST --expect-user USER --cmd 'tsh ssh -tt TARGET @SHELLI_BASH@'
+Use a user-approved target and exact expected identity. Wait for external
+authentication; run shelli context SESSION --bind --json. Only retry binding
+on the explicit not-ready error. After binding, ordinary --shell commands
+automatically enforce the stored token; explicit expectations cannot override
+it. Use context --json to inspect the last verified identity and state.
+Do not use raw send, legacy exec or clear on managed sessions. Managed
+enter/leave and interactive authentication input are not implemented yet;
+use a separately authorized unmanaged session for those workflows until
+controlled transitions ship. Never downgrade a managed session to bypass
+its protections. Do not treat a cached context inspection as a live probe.
