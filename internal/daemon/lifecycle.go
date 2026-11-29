@@ -15,6 +15,7 @@ type DaemonStatus struct {
 	PID int `json:"pid,omitempty"`
 	Protocol int `json:"protocol,omitempty"`
 	ActiveSessions int `json:"active_sessions"`
+	ActiveTasks int `json:"active_tasks"`
 	StoppedSessions int `json:"stopped_sessions"`
 	Stopping bool `json:"stopping,omitempty"`
 	Legacy bool `json:"legacy,omitempty"`
