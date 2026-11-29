@@ -38,10 +38,14 @@ rm -- "$runtime/shelli.sock"
 [[ $(stat -c %a "$runtime") == 700 ]]
 [[ $(stat -c %a "$runtime/shelli.sock") == 600 ]]
 [[ $(stat -c %a "$runtime/daemon.lock") == 600 ]]
+[[ $(stat -c %a "$runtime/security-audit.jsonl") == 600 ]]
 "$bin" create access-test --cmd 'bash --noprofile --norc -i'
 [[ $(stat -c %a "$runtime/data") == 700 ]]
 [[ $(stat -c %a "$runtime/data/access-test.out") == 600 ]]
 [[ $(stat -c %a "$runtime/data/access-test.meta") == 600 ]]
 "$bin" kill access-test
 "$bin" daemon stop
+grep -q '"event":"daemon_start"' "$runtime/security-audit.jsonl"
+grep -q '"event":"session_create"' "$runtime/security-audit.jsonl"
+grep -q '"event":"daemon_shutdown"' "$runtime/security-audit.jsonl"
 echo "PASS: isolated access-control CLI"
