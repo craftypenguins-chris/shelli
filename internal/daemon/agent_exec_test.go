@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"bufio"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -84,4 +86,33 @@ func TestGuardAllowsMatchingContext(t *testing.T) {
 	if !ok || !result.GuardRejected || result.ExitCode != 125 {
 		t.Fatalf("stale guard: %+v", result)
 	}
+}
+
+func TestGuardAcceptsPinnedShell(t *testing.T) {
+	cmd := exec.Command("bash", "--noprofile", "--norc")
+	in, err := cmd.StdinPipe()
+	if err != nil { t.Fatal(err) }
+	out, err := cmd.StdoutPipe()
+	if err != nil { t.Fatal(err) }
+	if err := cmd.Start(); err != nil { t.Fatal(err) }
+	defer func() { in.Close(); cmd.Process.Kill(); cmd.Wait() }()
+	reader := bufio.NewReader(out)
+	run := func(id, wire string) ShellResult {
+		t.Helper()
+		if _, err := fmt.Fprint(in, wire); err != nil { t.Fatal(err) }
+		begin, err := reader.ReadString(0x1f)
+		if err != nil { t.Fatal(err) }
+		end, err := reader.ReadString(0x1f)
+		if err != nil { t.Fatal(err) }
+		result, ok := parseShellFrame(begin+end, id)
+		if !ok { t.Fatalf("incomplete frame: %q %q", begin, end) }
+		return result
+	}
+	probe := run("probe", shellFrame("probe", ContextProbe))
+	if probe.ExitCode != 0 || probe.Output == "" { t.Fatalf("probe: %+v", probe) }
+	guard := ShellGuard{Context: probe.Output}
+	first := run("first", guardedShellFrame("first", "cd /; export SHELLI_GUARD=ok", guard))
+	if first.GuardRejected || first.ExitCode != 0 { t.Fatalf("first: %+v", first) }
+	second := run("second", guardedShellFrame("second", "printf '%s:%s' \"$PWD\" \"$SHELLI_GUARD\"", guard))
+	if second.GuardRejected || second.ExitCode != 0 || second.Output != "/:ok" { t.Fatalf("second: %+v", second) }
 }
