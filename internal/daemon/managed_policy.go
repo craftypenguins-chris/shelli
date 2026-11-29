@@ -27,17 +27,17 @@ func privilegeLimits(kind string, ttlSec,idleSec int) (time.Duration,time.Durati
 	return ttl,idle,nil
 }
 
-func expiredContext(m *managedContext, now time.Time) string {
+func expiredContext(m *managedContext, now time.Time, busy bool) string {
 	for _,f:=range m.stack {
 		if !f.ExpiresAt.IsZero() && !now.Before(f.ExpiresAt) { return "privilege_lifetime_expired" }
-		if f.IdleSeconds>0 && !f.LastActivity.IsZero() && !now.Before(f.LastActivity.Add(time.Duration(f.IdleSeconds)*time.Second)) { return "privilege_idle_expired" }
+		if !busy && f.IdleSeconds>0 && !f.LastActivity.IsZero() && !now.Before(f.LastActivity.Add(time.Duration(f.IdleSeconds)*time.Second)) { return "privilege_idle_expired" }
 	}
 	return ""
 }
 
 func touchContexts(m *managedContext,now time.Time) {
 	// Never renew an expired authorization by activity.
-	if expiredContext(m,now)!="" { return }
+	if m.expiryReason!="" || expiredContext(m,now,true)!="" { return }
 	for i:=range m.stack {
 		if m.stack[i].IdleSeconds>0 { m.stack[i].LastActivity=now }
 	}
@@ -79,7 +79,9 @@ func (s *Server) refreshManagedLocked(h *sessionHandle,now time.Time) {
 		m.uncertainReason="child_exited"
 		s.auditLocked(h,"context_lost","child_exited")
 	}
-	reason:=expiredContext(m,now)
+	reason:=expiredContext(m,now,h.agentBusy)
+	// A previously expired idle deadline remains latched during a leave.
+	if reason=="" && m.expiryReason!="" { reason=expiredContext(m,now,false) }
 	if reason!="" && m.expiryReason=="" { s.auditLocked(h,"privilege_expired",reason) }
 	m.expiryReason=reason
 }
