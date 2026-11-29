@@ -1,5 +1,7 @@
 # Remote filesystem architecture and implementation plan
 
+Project-wide sequencing and status: [Master development roadmap](DEVELOPMENT-ROADMAP.md).
+
 Status: proposed, not implemented. Linux/Bash first. This document is a design
 baseline for the feature/agent-execution branch, not a description of shipped APIs.
 
