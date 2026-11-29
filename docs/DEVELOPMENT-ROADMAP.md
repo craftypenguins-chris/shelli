@@ -110,8 +110,10 @@ Guarded custom launchers use @SHELLI_BASH@ for the nonce prompt and explicit
 context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh.
 3C local unit, CLI lifecycle/access and managed local/Teleport regressions
 passed on 2026-11-29; distinct-UID test still pending. See ACCESS-CONTROL.md.
-3D controlled sudo/Docker/nested Bash transitions and context stack committed;
-validation pending. Basic tree/JSON reporting included. Recovery and TTLs pending.
+3D local and Teleport sudo/Docker/nested Bash transitions passed on 2026-11-29;
+user confirmed observed Duo approval with --fresh-auth. 3E/3F initial
+reporting, idle detection, inherited privilege limits, explicit recovery and
+structured audit committed; validation pending.
 
 Proposed CLI:
     shelli create dev-user --guarded --expect-host HOST --expect-user USER --cmd '...'
@@ -150,8 +152,8 @@ Leave only after exact parent verification; do not pop stack prematurely.
 (unbound, authenticating, ready, executing, transitioning, uncertain, stopped),
 generation and task ID when available. Expose structured JSON.
 3F. Privilege authorization expiry and explicit recovery: deny new privileged
-operations after expiry, attempt controlled return only when safe, otherwise
-quarantine or terminate according to policy. No automatic renewal.
+operations after expiry, require explicit verified leave or session closure.
+Do not silently switch execution context on expiry. No automatic renewal.
  inspect known identity without running arbitrary
 commands; verify idle shell and expected saved context, require user-approved
 rebind when identity changes, otherwise recreate. Never automatically refresh
@@ -346,9 +348,10 @@ and earlier research. Use architectural lessons, review licensing before
 copying code/dependencies; preserve MIT licensing. No permanent helper or
 mount required for initial implementation. Select backend after measurement.
 
-Immediate next work: validate Phase 3D with Go and managed-transition CLI
-regressions including approved fresh-auth sudo/Duo and Docker; then finish
-reporting (3E), authorization expiry/recovery (3F). Start local CI early.
+Immediate next work: validate Phase 3E/3F with Go, local and Teleport
+managed-transition regressions, including expiry, recovery and audit. Real
+Duo denial/timeout and distinct-UID tests remain outstanding. Then start
+Phase 4 protocol and managed tasks. Start local CI early.
 No filesystem writes, detached task promises or native mounts until their
 prerequisites and acceptance gates pass.
 
