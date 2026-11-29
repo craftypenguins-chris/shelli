@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"log"
+	"net"
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -28,8 +30,8 @@ var (
 
 var daemonCmd = &cobra.Command{
 	Use:    "daemon",
-	Short:  "Run the shelli daemon (internal)",
-	Hidden: true,
+	Short:  "Manage the Shelli daemon (no subcommand runs in foreground)",
+	Args: cobra.NoArgs,
 	RunE:   runDaemon,
 }
 
@@ -63,6 +65,27 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
 		os.Stderr = f
 		log.Println("daemon starting")
+	}
+
+	// Serialize daemon startup before recovering persistent session metadata.
+	runtimeDir, err := daemon.RuntimeDir()
+	if err != nil { return err }
+	if err := os.MkdirAll(runtimeDir, 0700); err != nil { return err }
+	lock, err := os.OpenFile(filepath.Join(runtimeDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil { return err }
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("daemon startup lock unavailable: %w", err)
+	}
+	socket, err := daemon.SocketPath()
+	if err != nil { return err }
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("daemon already listening")
+	}
+	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("cannot verify daemon socket: %w", err)
 	}
 
 	var opts []daemon.ServerOption
@@ -109,7 +132,6 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 		<-sigCh
 		fmt.Println("Shutting down daemon...")
 		server.Shutdown()
-		os.Exit(0)
 	}()
 
 	return server.Start()
