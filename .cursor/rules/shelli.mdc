@@ -1,0 +1,13 @@
+---
+description: Execute commands in an explicitly selected persistent remote Bash session
+alwaysApply: false
+---
+
+Use shelli exec SESSION --shell "COMMAND" for noninteractive remote Bash commands.
+Always verify the explicitly selected target host before changing it.
+Do not infer success from silence. Check completion and exit status.
+Use --timeout for long operations. Never automatically replay a timed-out
+or disconnected command; its effects may already have occurred.
+Do not run parallel commands, raw input, clear or kill against an active session.
+Do not use framed mode for interactive prompts or TUIs.
+Request approval for destructive operations.
