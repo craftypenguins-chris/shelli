@@ -32,8 +32,9 @@ authentication; run shelli context SESSION --bind --json. Only retry binding
 on the explicit not-ready error. After binding, ordinary --shell commands
 automatically enforce the stored token; explicit expectations cannot override
 it. Use context --json to inspect the last verified identity and state.
-Do not use raw send, legacy exec or clear on managed sessions. Managed
-enter/leave and interactive authentication input are not implemented yet;
-use a separately authorized unmanaged session for those workflows until
-controlled transitions ship. Never downgrade a managed session to bypass
+Do not use raw send, legacy exec or clear on managed sessions. Use managed enter --sudo or --docker NAME only after explicit human authorization.
+For sudo, --fresh-auth asks sudo to ignore cached credentials; do not infer MFA.
+Use leave to return to the verified parent; context --tree shows the stack.
+Do not send passwords/OTP or use raw input. Interactive authentication input
+and explicit recovery are not implemented yet. Never downgrade a managed session to bypass
 its protections. Do not treat a cached context inspection as a live probe.
