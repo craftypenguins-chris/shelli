@@ -191,11 +191,11 @@ scans. Preserve visible terminal behavior. Atomic read+cursor advancement,
 including same-cursor concurrency, truncation and memory backend. Filter or
 escape OSC/DCS/control responses safely, test split sequences, distinguish
 raw vs safe output. Do not imply true separate stdout/stderr from a PTY.
-4B. Initial implementation committed, validation pending: guarded-only detached
+4B. Initial implementation validated locally and via Teleport on 2026-11-29: guarded-only detached
 execution, durable acceptance/terminal metadata, bounded volatile task output,
 status/list/output/wait, nonzero exit propagation and unknown recovery. Task
 output snapshots use independent byte offsets and conservative terminal-safe
-ASCII display. Full streaming/follow and cancellation remain 4C/4D.
+ASCII display. Streaming/follow added in 4C; cancellation remains 4D.
 Task records with session instance, context generation, start/end,
 state, result, output offsets and completion certainty. States queued only if
 explicitly supported; otherwise starting/running/completed/failed/cancelled/
@@ -204,7 +204,13 @@ Detach returns ID immediately after task accepted; wait/follow client exit
 does not terminate task. Retain result until documented TTL or cleanup.
 Task history may persist but live tasks do not survive daemon restart;
 recover interrupted records as outcome unknown, not automatically replayed.
-4C. Live per-task output, independent readers, backpressure, bounded output,
+4C. Initial implementation committed, validation pending: per-task follow and
+combined exec --follow, independent absolute offsets, bounded 8 MiB rolling
+capture with explicit observer loss, printable UTF-8/control escaping, and
+detached deadlines up to 24h. Polling observers never pin output or block PTY
+capture. Persistent task output and full terminal-history sanitization remain
+outstanding. No unlimited execution deadline yet.
+Target: live per-task output, independent readers, backpressure, bounded output,
 configurable deadlines beyond one hour, explicit no-deadline option with
 policy limits if appropriate. Keep command completion/status independent of
 reader connection; support long-lived journalctl -f/tail -f in dedicated
