@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/schovi/shelli/internal/vterm"
 )
 
 // All mutable managed state is owned by Server.mu.
@@ -36,7 +35,7 @@ func recoverManaged(meta *SessionMeta) *managedContext {
 }
 
 func managedPromptReady(raw, prompt string) bool {
-	return prompt != "" && strings.HasSuffix(vterm.StripDefault(raw), prompt)
+	return prompt != "" && strings.HasSuffix(raw, prompt)
 }
 
 func validManagedToken(token, host, user string) bool {
