@@ -87,6 +87,24 @@ if [[ -n $container ]]; then
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
   echo "PASS: Docker entry and exact parent restoration"
+  # Separate disposable exec shells; no container restart or state change.
+  "$bin" enter "$name" --docker "$container" --ttl 3s --idle-timeout 30s
+  sleep 4
+  status=$("$bin" context "$name" --json)
+  [[ $status == *'"state": "expired"'* && $status == *'privilege_lifetime_expired'* ]] || fail "lifetime expiry not reported: $status"
+  expect_fail "$bin" exec "$name" --shell 'printf MUST_NOT_RUN'
+  expect_fail "$bin" enter "$name" --shell
+  "$bin" leave "$name"
+  [[ $("$bin" context "$name") == "$parent" ]] || fail "expired context did not leave to parent"
+  echo "PASS: lifetime expiry denies execution without switching context"
+  "$bin" enter "$name" --docker "$container" --ttl 30s --idle-timeout 2s
+  sleep 3
+  status=$("$bin" context "$name" --json)
+  [[ $status == *'"state": "expired"'* && $status == *'privilege_idle_expired'* ]] || fail "idle expiry not reported: $status"
+  expect_fail "$bin" exec "$name" --shell 'printf MUST_NOT_RUN'
+  "$bin" leave "$name"
+  [[ $("$bin" context "$name") == "$parent" ]] || fail "idle-expired context did not leave to parent"
+  echo "PASS: idle expiry and verified leave"
 fi
 if ((sudo_mode)); then
   "$bin" leave "$name"
@@ -99,6 +117,8 @@ fi
 "$bin" enter "$name" --shell
 "$bin" exec "$name" --shell 'TMOUT=1'
 sleep 3
+status=$("$bin" context "$name" --json)
+[[ $status == *'"state": "uncertain"'* && $status == *'child_exited'* ]] || fail "idle child exit not detected: $status"
 set +e
 out=$("$bin" exec "$name" --shell --json 'printf MUST_NOT_RUN' 2>&1)
 rc=$?
@@ -107,4 +127,9 @@ set -e
 [[ $("$bin" context "$name" --json) == *'"state": "uncertain"'* ]] || fail "missing quarantine"
 expect_fail "$bin" leave "$name"
 echo "PASS: unexpected child exit cannot fall through"
+expect_fail "$bin" context "$name" --recover --expect-context invalid
+"$bin" context "$name" --recover --expect-context "$initial" --json
+[[ $("$bin" context "$name") == "$initial" ]] || fail "wrong recovered parent"
+[[ $("$bin" exec "$name" --shell 'printf recovered') == recovered ]] || fail "recovered parent cannot execute"
+echo "PASS: explicit recovery of saved parent"
 echo "All managed-transition integration tests passed."
