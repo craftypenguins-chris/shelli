@@ -111,9 +111,9 @@ context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh.
 3C local unit, CLI lifecycle/access and managed local/Teleport regressions
 passed on 2026-11-29; distinct-UID test still pending. See ACCESS-CONTROL.md.
 3D local and Teleport sudo/Docker/nested Bash transitions passed on 2026-11-29;
-user confirmed observed Duo approval with --fresh-auth. 3E/3F initial
-reporting, idle detection, inherited privilege limits, explicit recovery and
-structured audit committed; validation pending.
+user confirmed observed Duo approval with --fresh-auth. 3E/3F reporting, idle detection, inherited privilege limits, explicit recovery
+and structured audit passed local and Teleport integration on 2026-11-29.
+Real Duo denial/timeout and distinct-UID verification are outstanding.
 
 Proposed CLI:
     shelli create dev-user --guarded --expect-host HOST --expect-user USER --cmd '...'
@@ -181,7 +181,11 @@ Proposed CLI:
     shelli task cancel TASK_ID
     shelli task input TASK_ID ...
 
-4A. Incremental frame parser and machine-data routing before history; bounded
+4A. Initial slice implemented, validation pending: incremental command/transition
+frame capture before history, bounded output, prompt suffix observation, atomic
+terminal cursor reads, eviction accounting and named follow readers. Full safe
+OSC/DCS filtering and private machine payload routing remain outstanding.
+Target: incremental frame parser and machine-data routing before history; bounded
 memory and explicit truncation, unique task/frame ID, no repeated whole-history
 scans. Preserve visible terminal behavior. Atomic read+cursor advancement,
 including same-cursor concurrency, truncation and memory backend. Filter or
