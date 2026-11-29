@@ -1,0 +1,269 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// ContextFrame describes a verified shell. The parent launch frame remains
+// open while its child runs; its completion is required before returning.
+type ContextFrame struct {
+	Kind string `json:"kind"`
+	Target string `json:"target,omitempty"`
+	Token string `json:"token"`
+	Hostname string `json:"hostname"`
+	User string `json:"user"`
+	UID string `json:"uid"`
+	prompt string
+	enterID string
+}
+
+func contextFrame(kind,target,token,prompt,id string) ContextFrame {
+	f := strings.Split(token,"|")
+	return ContextFrame{Kind:kind,Target:target,Token:token,Hostname:f[0],User:f[1],UID:f[2],prompt:prompt,enterID:id}
+}
+
+func newFrameID() (string,error) {
+	var b [16]byte
+	if _,err := rand.Read(b[:]); err != nil { return "",err }
+	return hex.EncodeToString(b[:]),nil
+}
+
+var dockerName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
+var dockerID = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func validToken(token string) bool {
+	f := strings.Split(token,"|")
+	return len(f)==7 && validManagedToken(token,f[0],f[1])
+}
+
+// For an independently probed destination, shell PID is expected to differ.
+// Namespace, boot, host and effective identity must match.
+func sameEnvironment(a,b string) bool {
+	if !validToken(a) || !validToken(b) { return false }
+	x,y := strings.Split(a,"|"),strings.Split(b,"|")
+	for _,i := range []int{0,1,2,4,5,6} { if x[i]!=y[i] { return false } }
+	return true
+}
+
+func validChild(kind,parent,child,expected string) bool {
+	if !validToken(parent) || !validToken(child) || parent==child { return false }
+	p,c := strings.Split(parent,"|"),strings.Split(child,"|")
+	switch kind {
+	case "shell": return sameEnvironment(parent,child) && p[3]!=c[3]
+	case "sudo":
+		return c[0]==p[0] && c[1]=="root" && c[2]=="0" && p[3]!=c[3] && c[4]==p[4] && c[5]==p[5] && c[6]==p[6]
+	case "docker":
+		return sameEnvironment(expected,child) && (p[5]!=c[5] || p[6]!=c[6])
+	}
+	return false
+}
+
+type transitionLease struct {
+	s *Server
+	h *sessionHandle
+	p *ptyHandle
+	name string
+	deadline time.Time
+}
+
+func (l transitionLease) history() (string,error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	if l.s.handles[l.name]!=l.h || l.h.state!=StateRunning || l.h.pty!=l.p {
+		return "",fmt.Errorf("session stopped or replaced")
+	}
+	if !time.Now().Before(l.deadline) { return "",fmt.Errorf("transition deadline exceeded") }
+	raw,err := l.s.storage.ReadAll(l.name)
+	return string(raw),err
+}
+
+func (l transitionLease) write(wire string) error {
+	if len(wire)>3500 { return fmt.Errorf("transition exceeds safe PTY line length") }
+	if _,err := l.history(); err != nil { return err }
+	// PTY writes remain subject to the existing terminal transport limitations.
+	n,err := l.p.File().WriteString(wire)
+	if err==nil && n!=len(wire) { return fmt.Errorf("short transition write") }
+	return err
+}
+
+func (l transitionLease) waitPrompt(prompt string) error {
+	for {
+		raw,err := l.history()
+		if err!=nil { return err }
+		if managedPromptReady(raw,prompt) { return nil }
+		time.Sleep(50*time.Millisecond)
+	}
+}
+
+// Run a short machine command while holding the outer transition lease.
+// Wait for the exact prompt after the completion frame before another write.
+func (l transitionLease) frame(input string, guard ShellGuard, prompt string) (ShellResult,error) {
+	id,err := newFrameID()
+	if err!=nil { return ShellResult{},err }
+	if err=l.waitPrompt(prompt); err!=nil { return ShellResult{},err }
+	if err=l.write(guardedShellFrame(id,input,guard)); err!=nil { return ShellResult{},err }
+	for {
+		raw,err := l.history()
+		if err!=nil { return ShellResult{},err }
+		result,done := parseShellFrame(raw,id)
+		if done && managedPromptReady(raw,prompt) { return result,nil }
+		time.Sleep(50*time.Millisecond)
+	}
+}
+
+func (l transitionLease) probe(f ContextFrame) error {
+	r,err := l.frame(ContextProbe,ShellGuard{Context:f.Token},f.prompt)
+	if err!=nil { return err }
+	if r.GuardRejected || r.ExitCode!=0 || strings.TrimSpace(r.Output)!=f.Token {
+		return fmt.Errorf("expected context no longer matches")
+	}
+	return nil
+}
+
+func (s *Server) handleTransition(req Request) Response {
+	if req.TimeoutSec<1 || req.TimeoutSec>3600 { return Response{Error:"transition timeout must be 1–3600 seconds"} }
+	leaving := req.Action=="context-leave"
+	kind := req.Mode
+	if !leaving && kind!="sudo" && kind!="docker" && kind!="shell" { return Response{Error:"unsupported context transition"} }
+	if !leaving && kind=="docker" && !dockerName.MatchString(req.Command) { return Response{Error:"invalid Docker container name or ID"} }
+	if req.FreshAuth && (leaving || kind!="sudo") { return Response{Error:"fresh authentication requires sudo entry"} }
+	s.mu.Lock()
+	h:=s.handles[req.Name]
+	if h==nil || h.state!=StateRunning || h.pty==nil || h.managed==nil || h.managed.token=="" || h.agentBusy || h.agentPoisoned {
+		s.mu.Unlock()
+		return Response{Error:"transition requires an idle, bound, healthy guarded session"}
+	}
+	m:=h.managed
+	if len(m.stack)==0 { s.mu.Unlock(); return Response{Error:"missing managed context stack; recreate session"} }
+	if leaving && len(m.stack)<2 { s.mu.Unlock(); return Response{Error:"already at initial context; use stop or kill to close session"} }
+	current:=m.stack[len(m.stack)-1]
+	if req.ExpectContext!="" && req.ExpectContext!=current.Token {
+		s.mu.Unlock(); return Response{Error:"transition source token does not match"}
+	}
+	if !leaving && kind=="sudo" && current.UID=="0" {
+		s.mu.Unlock(); return Response{Error:"already root in current context"}
+	}
+	h.agentBusy=true
+	m.transition="transitioning"
+	if kind=="sudo" { m.transition="authentication_pending" }
+	l:=transitionLease{s:s,h:h,p:h.pty,name:req.Name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
+	var parent ContextFrame
+	if leaving { parent=m.stack[len(m.stack)-2] }
+	s.mu.Unlock()
+	safe:=false
+	defer func(){
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		h.agentBusy=false
+		m.transition=""
+		if !safe { h.agentPoisoned=true }
+	}()
+	fail:=func(err error) Response { return Response{Error:fmt.Sprintf("transition uncertain; recreate session: %v",err)} }
+	if err:=l.probe(current); err!=nil { return fail(err) }
+	if leaving {
+		id,err:=newFrameID()
+		if err!=nil { return fail(err) }
+		if err=l.write(guardedShellFrame(id,"exit",ShellGuard{Context:current.Token})); err!=nil { return fail(err) }
+		for {
+			raw,err:=l.history()
+			if err!=nil { return fail(err) }
+			if r,done:=parseShellFrame(raw,id); done && r.GuardRejected { return fail(fmt.Errorf("leave guard rejected")) }
+			if _,done:=parseShellFrame(raw,current.enterID); done && managedPromptReady(raw,parent.prompt) { break }
+			time.Sleep(50*time.Millisecond)
+		}
+		if err:=l.probe(parent); err!=nil { return fail(err) }
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.handles[req.Name]!=h || h.state!=StateRunning { return fail(fmt.Errorf("session stopped")) }
+		m.stack=m.stack[:len(m.stack)-1]
+		m.token,m.prompt=parent.Token,parent.prompt
+		m.generation++
+		safe=true
+		status:=managedStatus(h); status.State="ready"
+		return Response{Success:true,Data:status}
+	}
+
+	id,err:=newFrameID()
+	if err!=nil { return fail(err) }
+	prompt:="shelli-ready-"+id+":"
+	launch:="command env PS1="+prompt+" bash --noprofile --norc -i"
+	expected:=""
+	target:=req.Command
+	if kind=="sudo" {
+		launch="command sudo -- env PS1="+prompt+" bash --noprofile --norc -i"
+		if req.FreshAuth { launch="command sudo -k -- env PS1="+prompt+" bash --noprofile --norc -i" }
+	} else if kind=="docker" {
+		// Resolve the requested container to its immutable ID. Independently
+		// probe its default exec identity before opening the interactive shell.
+		r,err:=l.frame("command docker inspect --type container --format '{{.Id}}' -- "+bashQuote(target),ShellGuard{Context:current.Token},current.prompt)
+		if err!=nil { return fail(err) }
+		resolved:=strings.TrimSpace(r.Output)
+		if r.GuardRejected { return fail(fmt.Errorf("Docker inspection guard rejected")) }
+		if r.ExitCode!=0 || !dockerID.MatchString(resolved) {
+			safe=true
+			return Response{Error:"Docker container inspection failed; parent retained"}
+		}
+		r,err=l.frame("command docker exec "+resolved+" bash --noprofile --norc -c "+bashQuote(ContextProbe),ShellGuard{Context:current.Token},current.prompt)
+		if err!=nil { return fail(err) }
+		if r.GuardRejected { return fail(fmt.Errorf("Docker identity probe guard rejected")) }
+		expected=strings.TrimSpace(r.Output)
+		if r.ExitCode!=0 || !validToken(expected) {
+			safe=true
+			return Response{Error:"Docker destination identity probe failed; parent retained"}
+		}
+		target=resolved
+		launch="command docker exec -it "+resolved+" env PS1="+prompt+" bash --noprofile --norc -i"
+	}
+	if err=l.write(guardedShellFrame(id,launch,ShellGuard{Context:current.Token})); err!=nil { return fail(err) }
+	for {
+		raw,err:=l.history()
+		if err!=nil { return fail(err) }
+		if r,done:=parseShellFrame(raw,id); done {
+			if r.GuardRejected { return fail(fmt.Errorf("entry guard rejected")) }
+			// Sudo denied, launcher failed or child exited before binding.
+			// Do not report a successful entry; verify parent before reuse.
+			if err:=l.probe(current); err!=nil { return fail(err) }
+			safe=true
+			return Response{Error:fmt.Sprintf("entry ended before child binding (status %d); verified parent retained",r.ExitCode)}
+		}
+		if managedPromptReady(raw,prompt) { break }
+		time.Sleep(50*time.Millisecond)
+	}
+	r,err:=l.frame(ContextProbe,ShellGuard{},prompt)
+	if err!=nil { return fail(err) }
+	token:=strings.TrimSpace(r.Output)
+	if r.ExitCode!=0 || !validChild(kind,current.Token,token,expected) {
+		return fail(fmt.Errorf("child identity verification failed"))
+	}
+	raw,err:=l.history()
+	if err!=nil { return fail(err) }
+	if _,done:=parseShellFrame(raw,id); done { return fail(fmt.Errorf("child exited during verification")) }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handles[req.Name]!=h || h.state!=StateRunning { return fail(fmt.Errorf("session stopped")) }
+	m.stack=append(m.stack,contextFrame(kind,target,token,prompt,id))
+	m.token,m.prompt=token,prompt
+	m.generation++
+	safe=true
+	status:=managedStatus(h); status.State="ready"
+	return Response{Success:true,Data:status}
+}
+
+func (c *Client) EnterContext(name,kind,target string,fresh bool,timeout int) (*ManagedStatus,error) {
+	if timeout<1 || timeout>3600 { return nil,fmt.Errorf("invalid transition timeout") }
+	resp,err:=c.send(Request{Action:"context-enter",Name:name,Mode:kind,Command:target,FreshAuth:fresh,TimeoutSec:timeout})
+	if err!=nil { return nil,err }
+	return decodeManagedStatus(resp)
+}
+
+func (c *Client) LeaveContext(name string,timeout int) (*ManagedStatus,error) {
+	if timeout<1 || timeout>3600 { return nil,fmt.Errorf("invalid transition timeout") }
+	resp,err:=c.send(Request{Action:"context-leave",Name:name,TimeoutSec:timeout})
+	if err!=nil { return nil,err }
+	return decodeManagedStatus(resp)
+}
