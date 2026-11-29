@@ -100,6 +100,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
+		if result.OutputTruncated && !execJsonFlag { fmt.Fprintf(os.Stderr,"shelli: command output truncated; %d bytes omitted (terminal history may contain more)\n",result.DroppedBytes) }
 		if result.GuardRejected {
 			fmt.Fprintln(os.Stderr, "shelli: execution context mismatch or unavailable; command not executed")
 			os.Exit(125)
