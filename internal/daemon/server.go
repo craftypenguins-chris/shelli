@@ -45,6 +45,8 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	agentBusy bool
+	agentPoisoned bool
 	name      string
 	pid       int
 	command   string
@@ -329,6 +331,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleList()
 	case "read":
 		resp = s.handleRead(req)
+	case "shell-exec":
+		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
 	case "stop":
@@ -868,8 +872,12 @@ func (s *Server) handleSend(req Request) Response {
 		s.mu.Unlock()
 		return Response{Success: false, Error: fmt.Sprintf("session %q is stopped", req.Name)}
 	}
+	if h.agentBusy {
+		s.mu.Unlock()
+		return Response{Error: "framed command active; raw input is disabled"}
+	}
 	p := h.pty
-	s.mu.Unlock()
+	defer s.mu.Unlock()
 
 	if p == nil {
 		return Response{Success: false, Error: fmt.Sprintf("session %q not running", req.Name)}
