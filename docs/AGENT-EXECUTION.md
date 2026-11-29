@@ -327,7 +327,7 @@ The worker owns the command independently of the initiating client.
 Other sessions may execute concurrently; exec, enter/leave, raw input,
 clear, stop and kill cannot take over the reserved guarded session.
 Same-frame context verification and privilege limits remain enforced.
-Existing shell timeout limits apply: default 300 seconds, maximum 3600.
+Default timeout is 300 seconds; detached/follow tasks support up to 86400 seconds (24h). Synchronous exec remains limited to 3600.
 
 States: starting, running, completed (including nonzero remote exit),
 rejected (guard/admission failure), unknown (execution attempted but
@@ -340,14 +340,9 @@ not proof that the remote process terminated.
 task output reads a finite snapshot, including partial output while running.
 Each observer starts from its own --offset (bytes); reads do not consume
 another observer's data. --json returns a single page (up to 256 KiB),
-base64 data and next_offset. Plain output escapes all non-ASCII bytes
-and controls except newline/tab; --raw is an explicit unsafe-terminal
-opt-in intended for trusted output or redirection. Full live --follow,
-streaming-safe Unicode/terminal escape filtering, cancellation and task
-input are planned, not shipped here.
+base64 data and next_offset. Plain output preserves printable UTF-8 and escapes control and invalid bytes except newline/tab. --raw is an explicit unsafe-terminal opt-in intended for trusted output or redirection. Live --follow is available; cancellation and task input remain planned.
 
-Task output retains the first 8 MiB per task in memory, with explicit
-dropped_bytes. At most 32 records are retained, including active tasks;
+Task output retains the latest 8 MiB per task in a rolling in-memory buffer, with explicit dropped_bytes and absolute offsets. At most 32 records are retained, including active tasks;
 terminal records expire after one hour or are evicted oldest-first to
 make space. Never evict active tasks. Full task capacity rejects new
 requests. Terminal transcript remains separate and may retain more output.
@@ -375,3 +370,55 @@ Both scripts isolate the local daemon via TMPDIR and only operate on
 disposable sessions. They test observer timeout, session collision,
 parallel tasks, state preservation, nonzero exit code, restart uncertainty
 and retained terminal metadata. They do not escalate or edit remote files.
+
+## Task streaming (Phase 4C, experimental)
+
+    id=$(shelli exec dev-user --shell --detach --timeout 86400 'journalctl -f')
+    shelli task output "$id" --follow
+    shelli task output "$id" --follow --offset 1048576
+    shelli exec dev-user --shell --follow 'make build'
+
+Combined exec --follow starts a guarded task, prints the task ID to stderr,
+streams output to stdout, and propagates its known remote exit code on
+completion. Ctrl+C/SIGTERM detach the observer only (nonzero CLI exit);
+the task remains daemon-owned. task output --follow reports observation
+success independently of the task's exit code; use task wait for that code.
+A follower drains the final available bytes before returning. The polling
+interval defaults to 100ms and can be changed with --poll-ms (50–5000).
+Polling uses independent, bounded 256 KiB pages. No observer pins the
+buffer; a slow reader or blocked local stdout does not stall PTY capture.
+
+Detached tasks keep the latest 8 MiB, unlike synchronous shell exec which
+still retains the first 8 MiB. Task status exposes output_start and
+output_end as absolute byte offsets, output_bytes as retained size, and
+dropped_bytes as cumulative evicted bytes. task output --json returns one
+page with start_offset, next_offset, lost_bytes and base64 data. Requesting
+an evicted offset resumes at the earliest retained offset and reports
+exactly how many requested bytes were lost; future offsets are rejected.
+A finite snapshot is bounded by the output_end observed on the first page.
+If data is evicted while reading, it may contain reported gaps. Task output
+is still volatile across daemon restart. Retention and maximum task count
+are unchanged. Terminal transcript storage remains independent and raw;
+file-backed history can grow during long-running monitoring.
+
+Safe display preserves printable UTF-8 (including code points split across
+pages), LF and TAB, and visibly escapes other control bytes, malformed UTF-8
+and format controls. It does not send raw ESC/OSC/CSI/DCS instructions to the
+terminal. This is a conservative literal display, not a terminal emulator:
+escape-sequence contents remain visible, CR is escaped, and no redaction
+or protection against deceptive text is promised. --raw bypasses display
+safety; --json is single-page only and uses base64. On a reported output
+gap incomplete UTF-8 is flushed as escaped bytes rather than joined across
+missing data. Full safe filtering of legacy read/exec paths remains pending.
+
+Detached/follow execution supports 1–86400 seconds; no unlimited deadline.
+Existing authorization expiry semantics are unchanged: expiry blocks new
+operations, not work already admitted. Long-running privileged tasks are not
+automatically terminated by expiry. Cancellation is Phase 4D. Use a
+dedicated session for monitoring and only start tasks you intend to leave
+running. An execution timeout still marks an unverified outcome as unknown.
+
+The existing managed-tasks.sh suite now checks two concurrent followers,
+observer interrupt without cancellation, combined execution exit status,
+24h deadline acceptance and local >8 MiB rolling capture. Unit tests check
+ring wrap, offset gaps and safe rendering across arbitrary byte splits.
