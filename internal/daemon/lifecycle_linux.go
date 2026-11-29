@@ -46,5 +46,15 @@ func (c *Client) stopLegacyDaemon() error {
 	if err := unix.PidfdSendSignal(pidfd, unix.SIGTERM, nil, 0); err != nil {
 		return fmt.Errorf("stop legacy daemon: %w", err)
 	}
-	return nil
+	// Wait for the legacy process itself to exit, not merely for its socket
+	// to disappear; old shutdown code also unlinks the socket explicitly.
+	fds := []unix.PollFd{{Fd:int32(pidfd), Events:unix.POLLIN}}
+	deadline := time.Now().Add(10*time.Second)
+	for time.Now().Before(deadline) {
+		n, err := unix.Poll(fds, 100)
+		if err == unix.EINTR { continue }
+		if err != nil { return err }
+		if n > 0 && fds[0].Revents & unix.POLLIN != 0 { return nil }
+	}
+	return fmt.Errorf("legacy daemon exit not confirmed")
 }
