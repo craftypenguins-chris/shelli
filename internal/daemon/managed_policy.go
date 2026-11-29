@@ -114,6 +114,7 @@ type securityEvent struct {
 	Host string `json:"hostname,omitempty"`
 	User string `json:"user,omitempty"`
 	Depth int `json:"depth"`
+	TaskID string `json:"task_id,omitempty"`
 }
 
 func (s *Server) auditLocked(h *sessionHandle,event,result string) {
@@ -121,6 +122,7 @@ func (s *Server) auditLocked(h *sessionHandle,event,result string) {
 	e:=securityEvent{Time:time.Now().UTC(),Event:event,Result:result,LocalUID:os.Geteuid()}
 	if h!=nil {
 		e.Session=h.name
+		e.TaskID=h.activeTask
 		if m:=h.managed; m!=nil {
 			e.Instance=m.instance; e.Generation=m.generation
 			if len(m.stack)>0 { f:=m.stack[len(m.stack)-1]; e.Host=f.Hostname; e.User=f.User; e.Depth=len(m.stack)-1 }
