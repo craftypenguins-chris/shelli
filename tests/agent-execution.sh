@@ -69,12 +69,12 @@ trap "exit 143" TERM
 # New output only: never send a probe into an authentication or MFA prompt.
 # The clean Bash invocation normally uses bash-VERSION$ or bash-VERSION#.
 wait_prompt() {
-  local label=$1 deadline=$((SECONDS+90)) output="" chunk=""
+  local label=$1 echo_required=${2:-} deadline=$((SECONDS+90)) output="" chunk=""
   printf "Waiting for %s (approve Duo on your phone if prompted)...\n" "$label"
   while ((SECONDS < deadline)); do
     chunk=$("$bin" read "$session" --cursor agent-test --strip-ansi) || fail "Could not read $label"
     output+=$chunk
-    if [[ $output =~ bash-[0-9.]+[\$\#][[:space:]]*$ ]]; then return 0; fi
+    if [[ $output == *"$echo_required"* && $output =~ bash-[0-9.]+[\$\#][[:space:]]*$ ]]; then return 0; fi
     sleep 0.25
   done
   fail "No clean Bash prompt for $label; no command was sent into the prompt"
@@ -82,7 +82,7 @@ wait_prompt() {
 transition() {
   "$bin" read "$session" --cursor agent-test --strip-ansi >/dev/null
   "$bin" send "$session" "$1" >/dev/null
-  wait_prompt "$2"
+  wait_prompt "$2" "${1%\\n}"
 }
 context() { "$bin" context "$session" --timeout 15; }
 guarded() {
@@ -123,6 +123,9 @@ assert_output "$user_context" "whoami" "$expected_user"
 assert_reject "wrong hostname" --expect-host shelli-intentionally-invalid-host
 assert_reject "wrong user" --expect-user shelli-intentionally-invalid-user
 assert_reject "stale token" --expect-context "$user_context-invalid"
+combined=$("$bin" exec "$session" --shell --timeout 30 --expect-host "$expected_host" --expect-user "$expected_user" --expect-context "$user_context" 'printf match') || fail "Combined guards failed"
+[[ $combined == match ]] || fail "Combined guards output mismatch"
+pass "all matching guards"
 assert_status "$user_context" "false" 1
 assert_status "$user_context" 'bash -c "exit 42"' 42
 assert_output "$user_context" "cd /etc; export SHELLI_TEST=hello" ""
@@ -165,5 +168,14 @@ if ((sudo_test)); then
   transition 'exit\n' "original Bash"
   [[ $(context) == "$user_context" ]] || fail "Original context not restored"
   assert_output "$user_context" whoami "$expected_user"
+fi
+if [[ $transport == local ]]; then
+  rc=0
+  output=$("$bin" exec "$session" --shell --expect-context "$user_context" --timeout 1 'sleep 3' 2>&1) || rc=$?
+  [[ $rc != 0 && $output == *"completion not observed"* ]] || fail "Expected timeout: $output"
+  rc=0
+  output=$(guarded "$user_context" 'printf SHOULD_NOT_RUN' 2>&1) || rc=$?
+  [[ $rc != 0 && $output == *"completion uncertain"* && $output != *SHOULD_NOT_RUN* ]] || fail "Uncertain session accepted execution: $output"
+  pass "timeout fails closed and blocks subsequent execution"
 fi
 printf "\nAll integration tests passed. Removing temporary session.\n"
