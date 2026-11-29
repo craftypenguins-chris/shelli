@@ -144,7 +144,9 @@ func (s *Server) handleShellExec(req Request) Response {
 			s.mu.Unlock()
 			return Response{Error: "guarded session is unbound; run context --bind after authentication"}
 		}
-		if (guard.Host != "" && guard.Host != h.managed.expectedHost) || (guard.User != "" && guard.User != h.managed.expectedUser) || (guard.Context != "" && guard.Context != h.managed.token) {
+		current := strings.Split(h.managed.token, "|")
+		if len(current) != 7 { s.mu.Unlock(); return Response{Error:"invalid managed token; recreate session"} }
+		if (guard.Host != "" && guard.Host != current[0]) || (guard.User != "" && guard.User != current[1]) || (guard.Context != "" && guard.Context != h.managed.token) {
 			s.mu.Unlock()
 			return Response{Success:true, Data:ShellResult{ExitCode:125, Completed:true, GuardRejected:true}}
 		}
@@ -202,6 +204,7 @@ func (s *Server) handleShellExec(req Request) Response {
 				}
 				h.managed.token = token
 				h.managed.generation = 1
+				h.managed.stack = []ContextFrame{contextFrame("initial","",token,h.managed.prompt,"")}
 				status := managedStatus(h)
 				status.State = "ready"
 				s.mu.Unlock()
