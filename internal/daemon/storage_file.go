@@ -16,8 +16,18 @@ type FileStorage struct {
 }
 
 func NewFileStorage(dataDir string) (*FileStorage, error) {
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
+	if err := EnsurePrivateDir(dataDir); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil { return nil, err }
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".meta") || strings.HasSuffix(name, ".out") {
+			if err := ValidateSessionName(strings.TrimSuffix(name, filepath.Ext(name))); err != nil { return nil, err }
+			f, err := OpenPrivateFile(filepath.Join(dataDir, name), os.O_RDONLY)
+			if err != nil { return nil, err }; f.Close()
+		}
 	}
 	return &FileStorage{dataDir: dataDir}, nil
 }
@@ -34,7 +44,7 @@ func (s *FileStorage) Append(session string, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	f, err := os.OpenFile(s.outputPath(session), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
+	f, err := OpenPrivateFile(s.outputPath(session), os.O_APPEND|os.O_WRONLY|os.O_CREATE)
 	if err != nil {
 		return fmt.Errorf("open output file: %w", err)
 	}
@@ -50,7 +60,7 @@ func (s *FileStorage) ReadFrom(session string, offset int64) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	f, err := os.Open(s.outputPath(session))
+	f, err := OpenPrivateFile(s.outputPath(session), os.O_RDONLY)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []byte{}, nil
@@ -74,7 +84,7 @@ func (s *FileStorage) ReadAll(session string) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	data, err := os.ReadFile(s.outputPath(session))
+	data, err := readPrivateFile(s.outputPath(session))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []byte{}, nil
@@ -88,13 +98,16 @@ func (s *FileStorage) Size(session string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	info, err := os.Stat(s.outputPath(session))
+	f, err := OpenPrivateFile(s.outputPath(session), os.O_RDONLY)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, nil
 		}
 		return 0, fmt.Errorf("stat output: %w", err)
 	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil { return 0, err }
 	return info.Size(), nil
 }
 
@@ -106,9 +119,9 @@ func (s *FileStorage) Clear(session string) error {
 		return fmt.Errorf("session %q not found", session)
 	}
 
-	if err := os.Truncate(s.outputPath(session), 0); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("truncate output: %w", err)
-	}
+	if f, err := OpenPrivateFile(s.outputPath(session), os.O_WRONLY|os.O_TRUNC); err != nil {
+		if !os.IsNotExist(err) { return fmt.Errorf("truncate output: %w", err) }
+	} else { f.Close() }
 
 	meta, err := s.loadMetaLocked(session)
 	if err != nil {
@@ -120,7 +133,7 @@ func (s *FileStorage) Clear(session string) error {
 }
 
 func (s *FileStorage) loadMetaLocked(session string) (*SessionMeta, error) {
-	data, err := os.ReadFile(s.metaPath(session))
+	data, err := readPrivateFile(s.metaPath(session))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("session %q not found", session)
@@ -144,7 +157,7 @@ func (s *FileStorage) Create(session string, meta *SessionMeta) error {
 		return fmt.Errorf("session %q already exists", session)
 	}
 
-	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	f, err := OpenPrivateFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("create output file: %w", err)
 	}
@@ -174,7 +187,7 @@ func (s *FileStorage) LoadMeta(session string) (*SessionMeta, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	data, err := os.ReadFile(s.metaPath(session))
+	data, err := readPrivateFile(s.metaPath(session))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("session %q not found", session)
@@ -201,7 +214,7 @@ func (s *FileStorage) saveMetaLocked(session string, meta *SessionMeta) error {
 		return fmt.Errorf("marshal meta: %w", err)
 	}
 
-	if err := os.WriteFile(s.metaPath(session), data, 0600); err != nil {
+	if err := writePrivateFile(s.metaPath(session), data); err != nil {
 		return fmt.Errorf("write meta: %w", err)
 	}
 	return nil
@@ -242,4 +255,20 @@ func (s *FileStorage) ListSessions() ([]string, error) {
 		}
 	}
 	return sessions, nil
+}
+
+func readPrivateFile(path string) ([]byte,error) {
+	f,err := OpenPrivateFile(path,os.O_RDONLY)
+	if err != nil { return nil,err }
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+func writePrivateFile(path string, data []byte) error {
+	f,err := OpenPrivateFile(path,os.O_CREATE|os.O_WRONLY|os.O_TRUNC)
+	if err != nil { return err }
+	_,err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil { return err }
+	return closeErr
 }
