@@ -106,6 +106,8 @@ func (s *Server) loadTasksLocked() error {
 		default: return fmt.Errorf("invalid task state %s",status.State)
 		}
 		status.OutputAvailable=false
+		// Older records used first-N retention and had no absolute offsets.
+		if status.OutputEnd==0 && status.OutputBytes>0 { status.OutputEnd=status.OutputBytes }
 		t:=&taskRecord{status:status,done:make(chan struct{})}
 		if taskActive(status.State) {
 			now:=time.Now()
