@@ -70,7 +70,7 @@ func guardedShellFrame(id, input string, g ShellGuard) string {
 		checks = append(checks, "actual=$(command id -un) && builtin test \"$actual\" = "+bashQuote(g.User))
 	}
 	if g.Context != "" {
-		checks = append(checks, "actual=$("+ContextProbe+") && builtin test \"$actual\" = "+bashQuote(g.Context))
+		checks = append(checks, "actual=$( "+ContextProbe+" ) && builtin test \"$actual\" = "+bashQuote(g.Context))
 	}
 	return begin + "if ( " + strings.Join(checks, " && ") + " ); then " + finish +
 		fmt.Sprintf("; else builtin printf '\\036%s:R:125\\037'; fi\n", id)
