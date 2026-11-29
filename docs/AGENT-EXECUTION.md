@@ -144,8 +144,8 @@ not a reusable live token.
 Managed sessions currently forbid raw send, legacy exec, clear and resize
 while running; stop/kill refuse during a managed command. Force daemon
 shutdown still ends all sessions. Unmanaged sessions remain available.
-MFA approval is external/human; interactive password/OTP forwarding,
-managed enter/leave and recovery are not implemented in this slice.
+MFA approval is external/human; interactive password/OTP forwarding and
+explicit recovery are not implemented. Managed enter/leave are described below.
 Only launchers that preserve the generated PS1 and start interactive Linux
 Bash are supported. The nonce is a readiness aid, not cryptographic proof
 against a malicious remote endpoint. Guarded shell execution still assumes
@@ -159,3 +159,59 @@ Regression tests (local and two independent approved Teleport sessions):
 
 Use an updated daemon. Tests create unique disposable sessions, use shell
 variables and read-only commands, and do not modify remote files.
+
+## Managed context transitions (Phase 3D, experimental)
+
+On a bound guarded session:
+
+    shelli enter dev-user --sudo --fresh-auth
+    shelli exec dev-user --shell 'id -u'
+    shelli enter dev-user --docker cp-tools
+    shelli context dev-user --tree
+    shelli context dev-user --json
+    shelli leave dev-user
+    shelli leave dev-user
+
+Explicitly authorize each privilege or container transition. --fresh-auth
+passes sudo -k with the command to disregard cached authentication; actual
+MFA depends on remote sudo/PAM policy. Shelli does not assert that Duo ran.
+Approve a push externally if prompted. No automatic password/OTP input,
+generic raw input, or interactive challenge selection is supported yet.
+Use another local terminal for context --json and read --strip-ansi while
+enter is waiting. authentication_pending means sudo entry is in progress,
+not proof of an actual MFA prompt. Default entry timeout is 120s.
+
+A same-identity nested Bash can be entered with --shell, useful for local
+tests without elevation. Arbitrary --cmd transitions are deferred until
+destination verification is defined. Docker resolves the selected container
+to its full immutable ID and independently probes the default exec identity;
+the new Bash must match host, UID, boot and PID/mount namespaces and differ
+from the parent environment. A container sharing both namespaces is rejected.
+Sudo must return root UID 0 in the same host/boot/PID/mount namespace; unusual
+PAM namespace setups fail closed. Docker and sudo launchers must preserve PS1.
+
+The daemon holds one exclusive lease through verification and transition.
+Each child has its own unique prompt and saved parent launch frame. Leave
+requires the expected child, completion of its original parent launch, and
+an exact verified parent token. It never exits the initial context. Generation
+increments on each successful enter/leave. A known child exit is rejected
+before writing the next command. Unknown or mismatched identity quarantines
+the session without automatically repinning; stop/kill and recreate after
+inspection. If sudo is denied and the original parent is positively verified,
+the entry reports failure and retains the parent. Timeout is not guaranteed
+remote termination: inspect and explicitly close the disposable session.
+Ordinary managed commands also wait briefly for the expected Bash prompt;
+changing PS1 or terminal behavior may require recreation.
+
+Run these after rebuilding and restarting the daemon:
+
+    bash tests/managed-transitions.sh
+    bash tests/managed-transitions.sh --teleport dev-server \
+      --expect-host dev-server.example.com --expect-user developer \
+      --sudo --fresh-auth --container app
+
+Tests create disposable shells and never stop a Docker container or alter
+remote files. Record whether Duo was actually observed; success alone does
+not prove MFA. Test denial separately on an authorized disposable session.
+Privilege expiry, explicit recovery, scoped interactive authentication input,
+audit policy and full MCP parity are future work.
