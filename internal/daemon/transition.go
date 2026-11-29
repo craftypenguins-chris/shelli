@@ -75,20 +75,40 @@ type transitionLease struct {
 	deadline time.Time
 }
 
-func (l transitionLease) history() (string,error) {
+func (l transitionLease) checkLocked() error {
+	if l.s.handles[l.name]!=l.h || l.h.state!=StateRunning || l.h.pty!=l.p {
+		return fmt.Errorf("session stopped or replaced")
+	}
+	if !time.Now().Before(l.deadline) { return fmt.Errorf("transition deadline exceeded") }
+	return nil
+}
+
+// Observe bounded PTY suffix and frame state under a single session lock.
+func (l transitionLease) snapshot(f *frameCapture) (string,ShellResult,error) {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	if l.s.handles[l.name]!=l.h || l.h.state!=StateRunning || l.h.pty!=l.p {
-		return "",fmt.Errorf("session stopped or replaced")
-	}
-	if !time.Now().Before(l.deadline) { return "",fmt.Errorf("transition deadline exceeded") }
-	raw,err := l.s.storage.ReadAll(l.name)
-	return string(raw),err
+	if err:=l.checkLocked(); err!=nil { return "",ShellResult{},err }
+	var result ShellResult
+	if f!=nil && f.done { result=f.result() }
+	return l.h.terminalTail,result,nil
+}
+
+func (l transitionLease) register(id string,limit int) (*frameCapture,error) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	if err:=l.checkLocked(); err!=nil { return nil,err }
+	return l.h.registerFrame(id,limit),nil
+}
+
+func (l transitionLease) release(id string) {
+	l.s.mu.Lock()
+	defer l.s.mu.Unlock()
+	delete(l.h.frames,id)
 }
 
 func (l transitionLease) write(wire string) error {
 	if len(wire)>3500 { return fmt.Errorf("transition exceeds safe PTY line length") }
-	if _,err := l.history(); err != nil { return err }
+	if _,_,err := l.snapshot(nil); err != nil { return err }
 	// PTY writes remain subject to the existing terminal transport limitations.
 	n,err := l.p.File().WriteString(wire)
 	if err==nil && n!=len(wire) { return fmt.Errorf("short transition write") }
@@ -97,7 +117,7 @@ func (l transitionLease) write(wire string) error {
 
 func (l transitionLease) waitPrompt(prompt string) error {
 	for {
-		raw,err := l.history()
+		raw,_,err := l.snapshot(nil)
 		if err!=nil { return err }
 		if managedPromptReady(raw,prompt) { return nil }
 		time.Sleep(50*time.Millisecond)
@@ -110,12 +130,17 @@ func (l transitionLease) frame(input string, guard ShellGuard, prompt string) (S
 	id,err := newFrameID()
 	if err!=nil { return ShellResult{},err }
 	if err=l.waitPrompt(prompt); err!=nil { return ShellResult{},err }
+	capture,err:=l.register(id,64*1024)
+	if err!=nil { return ShellResult{},err }
+	defer l.release(id)
 	if err=l.write(guardedShellFrame(id,input,guard)); err!=nil { return ShellResult{},err }
 	for {
-		raw,err := l.history()
+		raw,result,err := l.snapshot(capture)
 		if err!=nil { return ShellResult{},err }
-		result,done := parseShellFrame(raw,id)
-		if done && managedPromptReady(raw,prompt) { return result,nil }
+		if result.Completed && managedPromptReady(raw,prompt) {
+			if result.OutputTruncated { return ShellResult{},fmt.Errorf("transition probe output truncated") }
+			return result,nil
+		}
 		time.Sleep(50*time.Millisecond)
 	}
 }
@@ -181,12 +206,18 @@ func (s *Server) handleTransition(req Request) Response {
 	if leaving {
 		id,err:=newFrameID()
 		if err!=nil { return fail(err) }
+		capture,err:=l.register(id,0)
+		if err!=nil { return fail(err) }
+		defer l.release(id)
 		if err=l.write(guardedShellFrame(id,"exit",ShellGuard{Context:current.Token})); err!=nil { return fail(err) }
 		for {
-			raw,err:=l.history()
+			raw,r,err:=l.snapshot(capture)
 			if err!=nil { return fail(err) }
-			if r,done:=parseShellFrame(raw,id); done && r.GuardRejected { return fail(fmt.Errorf("leave guard rejected")) }
-			if _,done:=parseShellFrame(raw,current.enterID); done && managedPromptReady(raw,parent.prompt) { break }
+			if r.Completed && r.GuardRejected { return fail(fmt.Errorf("leave guard rejected")) }
+			s.mu.Lock()
+			ended:=childEnded(m)
+			s.mu.Unlock()
+			if ended && managedPromptReady(raw,parent.prompt) { break }
 			time.Sleep(50*time.Millisecond)
 		}
 		if err:=l.probe(parent); err!=nil { return fail(err) }
@@ -234,11 +265,14 @@ func (s *Server) handleTransition(req Request) Response {
 		target=resolved
 		launch="command docker exec -it "+resolved+" env PS1="+prompt+" bash --noprofile --norc -i"
 	}
+	capture,err:=l.register(id,0)
+	if err!=nil { return fail(err) }
+	defer l.release(id)
 	if err=l.write(guardedShellFrame(id,launch,ShellGuard{Context:current.Token})); err!=nil { return fail(err) }
 	for {
-		raw,err:=l.history()
+		raw,r,err:=l.snapshot(capture)
 		if err!=nil { return fail(err) }
-		if r,done:=parseShellFrame(raw,id); done {
+		if r.Completed {
 			if r.GuardRejected { return fail(fmt.Errorf("entry guard rejected")) }
 			// Sudo denied, launcher failed or child exited before binding.
 			// Do not report a successful entry; verify parent before reuse.
@@ -256,12 +290,10 @@ func (s *Server) handleTransition(req Request) Response {
 	if r.ExitCode!=0 || !validChild(kind,current.Token,token,expected) {
 		return fail(fmt.Errorf("child identity verification failed"))
 	}
-	raw,err:=l.history()
-	if err!=nil { return fail(err) }
-	if _,done:=parseShellFrame(raw,id); done { return fail(fmt.Errorf("child exited during verification")) }
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.handles[req.Name]!=h || h.state!=StateRunning { return fail(fmt.Errorf("session stopped")) }
+	if err:=l.checkLocked(); err!=nil { return fail(err) }
+	if capture.done || !managedPromptReady(h.terminalTail,prompt) { return fail(fmt.Errorf("child exited or prompt changed during verification")) }
 	f:=contextFrame(kind,target,token,prompt,id)
 	now:=time.Now()
 	if ttl>0 { f.ExpiresAt=now.Add(ttl); f.IdleSeconds=int(idle/time.Second); f.LastActivity=now }
