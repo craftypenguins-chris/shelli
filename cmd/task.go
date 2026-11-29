@@ -29,8 +29,8 @@ func printTaskStatus(t daemon.TaskStatus,jsonOutput bool) error {
 	exit:="-"
 	if t.ExitCode!=nil { exit=fmt.Sprint(*t.ExitCode) }
 	fmt.Printf("%s\t%s\t%s\t%s@%s\tgeneration=%d\texit=%s\tbytes=%d\tdropped=%d\n",
-		t.ID,t.Session,t.State,t.User,t.Hostname,t.ContextGeneration,exit,t.OutputBytes,t.DroppedBytes)
-	if t.Error!="" { fmt.Fprintln(os.Stderr,t.Error) }
+		t.ID,safeTaskText([]byte(t.Session)),t.State,safeTaskText([]byte(t.User)),safeTaskText([]byte(t.Hostname)),t.ContextGeneration,exit,t.OutputBytes,t.DroppedBytes)
+	if t.Error!="" { fmt.Fprintln(os.Stderr,safeTaskText([]byte(t.Error))) }
 	if t.PersistenceFailed { fmt.Fprintln(os.Stderr,"warning: task metadata persistence failed") }
 	return nil
 }
