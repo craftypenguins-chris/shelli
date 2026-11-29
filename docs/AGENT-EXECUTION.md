@@ -1,5 +1,7 @@
 # Deterministic Bash execution (experimental)
 
+Project-wide sequencing and status: [Master development roadmap](DEVELOPMENT-ROADMAP.md).
+
 Create an idle Bash session using existing OpenSSH authentication:
 
     shelli create target --cmd "ssh -tt target bash --noprofile --norc -i"
