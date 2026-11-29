@@ -309,3 +309,69 @@ managed-context suites after rebuilding and restarting the daemon. New Go
 tests cover every split position of a frame, malformed markers, output cap,
 tiny history eviction, concurrent same-cursor consumption, and memory loss
 accounting.
+
+## Daemon-owned tasks (Phase 4B, experimental)
+
+Start a detached command only in a bound guarded session:
+
+    id=$(shelli exec dev-user --shell --detach 'make build')
+    shelli task list --session dev-user
+    shelli task status "$id" --json
+    shelli task output "$id"
+    shelli task wait "$id"
+
+--detach returns a task ID after the daemon reserves the same per-session
+lease used by synchronous execution and durably records acceptance.
+With --json it returns a starting status, not evidence of command success.
+The worker owns the command independently of the initiating client.
+Other sessions may execute concurrently; exec, enter/leave, raw input,
+clear, stop and kill cannot take over the reserved guarded session.
+Same-frame context verification and privilege limits remain enforced.
+Existing shell timeout limits apply: default 300 seconds, maximum 3600.
+
+States: starting, running, completed (including nonzero remote exit),
+rejected (guard/admission failure), unknown (execution attempted but
+completion unverified). Wait propagates a known remote exit code; unknown
+or rejection without a verified code returns an error. An observer
+timeout (--timeout SECONDS on task wait) or Ctrl+C ends the observer only,
+not the task. A task execution timeout quarantines the session; it is
+not proof that the remote process terminated.
+
+task output reads a finite snapshot, including partial output while running.
+Each observer starts from its own --offset (bytes); reads do not consume
+another observer's data. --json returns a single page (up to 256 KiB),
+base64 data and next_offset. Plain output escapes all non-ASCII bytes
+and controls except newline/tab; --raw is an explicit unsafe-terminal
+opt-in intended for trusted output or redirection. Full live --follow,
+streaming-safe Unicode/terminal escape filtering, cancellation and task
+input are planned, not shipped here.
+
+Task output retains the first 8 MiB per task in memory, with explicit
+dropped_bytes. At most 32 records are retained, including active tasks;
+terminal records expire after one hour or are evicted oldest-first to
+make space. Never evict active tasks. Full task capacity rejects new
+requests. Terminal transcript remains separate and may retain more output.
+
+Private task metadata lives in runtime/tasks/<task-id>.json (0600).
+Acceptance is persisted before command dispatch, and terminal status is
+atomically replaced on completion. Commands, tokens and captured output
+are excluded from these records. Active records recovered after restart
+become unknown, never replayed. Completed exit status is retained, but
+output_available=false after restart (task-specific output is volatile).
+Persistence failures during completion are explicitly reported in memory;
+a restart may then only recover the older accepted/unknown record.
+Daemon status --json includes active_tasks and context --json active_task.
+Task audit events include task_id. Task metadata persists even with the
+memory transcript backend.
+
+Validation:
+    go test ./...
+    go build -o shelli .
+    bash tests/managed-tasks.sh
+    bash tests/managed-tasks.sh --teleport dev-server \
+      --expect-host dev-server.example.com --expect-user developer
+
+Both scripts isolate the local daemon via TMPDIR and only operate on
+disposable sessions. They test observer timeout, session collision,
+parallel tasks, state preservation, nonzero exit code, restart uncertainty
+and retained terminal metadata. They do not escalate or edit remote files.
