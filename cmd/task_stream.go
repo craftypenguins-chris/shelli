@@ -84,6 +84,9 @@ func observeTask(ctx context.Context, client *daemon.Client,id string,opts taskO
 		page,err:=client.TaskOutput(id,offset)
 		if err!=nil { return status,err }
 		status=page.Status
+		if status.OutputEnd-status.OutputStart!=status.OutputBytes || page.NextOffset>status.OutputEnd {
+			return status,fmt.Errorf("incompatible task output protocol; restart daemon with the updated binary")
+		}
 		if page.StartOffset<offset || page.LostBytes!=page.StartOffset-offset || page.NextOffset-page.StartOffset!=int64(len(page.Data)) {
 			return status,fmt.Errorf("invalid task output page")
 		}
