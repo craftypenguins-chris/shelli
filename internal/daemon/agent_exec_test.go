@@ -31,3 +31,57 @@ func TestShellFrameIncomplete(t *testing.T) {
 	r, ok := parseShellFrame("\x1etest:B\x1fpartial", "test")
 	if ok || r.Completed || !strings.Contains(r.Output, "partial") { t.Fatalf("%+v", r) }
 }
+
+func TestGuardRejectsWrongContext(t *testing.T) {
+	for _, guard := range []ShellGuard{
+		{Host: "not-the-expected-host"},
+		{User: "not-the-expected-user"},
+		{Context: "not-the-expected-context"},
+		{Host: "*"},
+	} {
+		raw, err := exec.Command("bash", "-c", guardedShellFrame("guard", "printf SHOULD_NOT_RUN", guard)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, ok := parseShellFrame(string(raw), "guard")
+		if !ok || !result.GuardRejected || result.ExitCode != 125 || strings.Contains(result.Output, "SHOULD_NOT_RUN") {
+			t.Fatalf("guard %+v: %+v", guard, result)
+		}
+	}
+}
+
+func TestGuardAllowsMatchingContext(t *testing.T) {
+	// Capture the context and perform the checks in the same Bash process.
+	probe := ContextProbe
+	wire := shellFrame("probe", probe)
+	raw, err := exec.Command("bash", "-c", wire).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	probed, ok := parseShellFrame(string(raw), "probe")
+	if !ok || probed.ExitCode != 0 {
+		t.Fatalf("probe: %+v", probed)
+	}
+	fields := strings.Split(probed.Output, "|")
+	if len(fields) != 7 {
+		t.Fatalf("invalid token: %q", probed.Output)
+	}
+	guard := ShellGuard{Host: fields[0], User: fields[1]}
+	raw, err = exec.Command("bash", "-c", guardedShellFrame("pass", "printf executed; false", guard)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := parseShellFrame(string(raw), "pass")
+	if !ok || result.GuardRejected || result.ExitCode != 1 || result.Output != "executed" {
+		t.Fatalf("guard: %+v", result)
+	}
+	// A new Bash process must not accept the previous shell's token.
+	raw, err = exec.Command("bash", "-c", guardedShellFrame("stale", "printf SHOULD_NOT_RUN", ShellGuard{Context: probed.Output})).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok = parseShellFrame(string(raw), "stale")
+	if !ok || !result.GuardRejected || result.ExitCode != 125 {
+		t.Fatalf("stale guard: %+v", result)
+	}
+}
