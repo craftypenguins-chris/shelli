@@ -34,6 +34,7 @@ type ManagedStatus struct {
 	MountNamespace string `json:"mount_namespace,omitempty"`
 	Generation int `json:"generation"`
 	Depth int `json:"depth"`
+	ActiveTask string `json:"active_task,omitempty"`
 	Stack []ContextFrame `json:"stack,omitempty"`
 	UncertainReason string `json:"uncertain_reason,omitempty"`
 	ExpiryReason string `json:"expiry_reason,omitempty"`
@@ -59,6 +60,7 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	m := h.managed
 	if m == nil { return nil }
 	status := &ManagedStatus{InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
+	status.ActiveTask=h.activeTask
 	status.UncertainReason=m.uncertainReason
 	status.ExpiryReason=m.expiryReason
 	status.Stack = append([]ContextFrame(nil),m.stack...)
