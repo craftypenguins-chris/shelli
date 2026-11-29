@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -36,6 +38,7 @@ func (p *ptyHandle) File() *os.File {
 }
 
 type SessionInfo struct {
+	Managed *ManagedStatus `json:"managed,omitempty"`
 	Name      string `json:"name"`
 	PID       int    `json:"pid"`
 	Command   string `json:"command"`
@@ -45,6 +48,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	managed *managedContext
 	agentBusy bool
 	agentPoisoned bool
 	name      string
@@ -154,6 +158,7 @@ func (s *Server) recoverSessions() error {
 		}
 
 		s.handles[name] = &sessionHandle{
+			managed: recoverManaged(meta),
 			name:      meta.Name,
 			pid:       meta.PID,
 			command:   meta.Command,
@@ -342,8 +347,12 @@ func (s *Server) handleConn(conn net.Conn) {
 
 	var resp Response
 	switch req.Action {
-	case "create":
+	case "create", "create-managed":
 		resp = s.handleCreate(req)
+	case "context-bind":
+		resp = s.handleShellExec(req)
+	case "context-managed":
+		resp = s.handleManagedStatus(req.Name)
 	case "list":
 		resp = s.handleList()
 	case "read":
@@ -431,7 +440,7 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	if h, exists := s.handles[req.Name]; exists {
-		if req.IfNotExists && h.state == StateRunning {
+		if req.IfNotExists && h.state == StateRunning && h.managed == nil && req.Action != "create-managed" {
 			return Response{Success: true, Data: map[string]interface{}{
 				"name":    h.name,
 				"pid":     h.pid,
@@ -443,6 +452,19 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	command := req.Command
+	var managed *managedContext
+	if req.Action == "create-managed" {
+		if req.ExpectHost == "" || req.ExpectUser == "" || req.TUIMode || req.IfNotExists || strings.ContainsAny(req.ExpectHost+req.ExpectUser, "\x00\r\n|") {
+			return Response{Error: "guarded creation requires host/user expectations and forbids --tui and --if-not-exists"}
+		}
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil { return Response{Error: err.Error()} }
+		instance := hex.EncodeToString(nonce[:])
+		managed = &managedContext{instance: instance, expectedHost: req.ExpectHost, expectedUser: req.ExpectUser, prompt: "shelli-ready-"+instance+":"}
+		if command == "" { command = "@SHELLI_BASH@" }
+		if strings.Count(command, "@SHELLI_BASH@") != 1 { return Response{Error: "guarded --cmd must contain exactly one @SHELLI_BASH@ placeholder"} }
+		command = strings.Replace(command, "@SHELLI_BASH@", "env PS1="+managed.prompt+" bash --noprofile --norc -i", 1)
+	}
 	if command == "" {
 		command = os.Getenv("SHELL")
 		if command == "" {
@@ -491,6 +513,12 @@ func (s *Server) handleCreate(req Request) Response {
 		TUIMode:   req.TUIMode,
 	}
 
+	if managed != nil {
+		meta.Managed = true
+		meta.InstanceID = managed.instance
+		meta.ExpectedHost = managed.expectedHost
+		meta.ExpectedUser = managed.expectedUser
+	}
 	if err := s.storage.Create(req.Name, meta); err != nil {
 		ptmx.Close()
 		cmd.Process.Kill()
@@ -498,6 +526,7 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	h := &sessionHandle{
+		managed: managed,
 		name:      req.Name,
 		pid:       cmd.Process.Pid,
 		command:   command,
@@ -523,6 +552,7 @@ func (s *Server) handleCreate(req Request) Response {
 		"created_at": h.createdAt,
 		"cols":       cols,
 		"rows":       rows,
+		"managed":    managed != nil,
 	}}
 }
 
@@ -554,6 +584,7 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
+		if s.handles[name] != h { return }
 		h.pty = nil
 		h.cmd = nil
 		h.done = nil
@@ -584,7 +615,9 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 			if screen != nil {
 				screen.Write(data)
 			} else {
-				storage.Append(name, data)
+				s.mu.Lock()
+				if s.handles[name] == h { storage.Append(name, data) }
+				s.mu.Unlock()
 			}
 		}
 		if err != nil && !isTimeout(err) {
@@ -607,6 +640,7 @@ func (s *Server) handleList() Response {
 	result := make([]SessionInfo, 0, len(s.handles))
 	for _, h := range s.handles {
 		info := SessionInfo{
+			Managed: managedStatus(h),
 			Name:      h.name,
 			PID:       h.pid,
 			Command:   h.command,
@@ -932,6 +966,10 @@ func (s *Server) handleSend(req Request) Response {
 		s.mu.Unlock()
 		return Response{Success: false, Error: fmt.Sprintf("session %q is stopped", req.Name)}
 	}
+	if h.managed != nil {
+		s.mu.Unlock()
+		return Response{Error: "raw input and legacy exec are disabled for guarded sessions"}
+	}
 	if h.agentBusy {
 		s.mu.Unlock()
 		return Response{Error: "framed command active; raw input is disabled"}
@@ -964,6 +1002,7 @@ func (s *Server) handleStop(req Request) Response {
 		return Response{Success: false, Error: fmt.Sprintf("session %q not found", req.Name)}
 	}
 
+	if h.managed != nil && h.agentBusy { return Response{Error: "guarded operation active; wait for completion before stopping"} }
 	if h.state == StateStopped {
 		return Response{Success: true, Data: "already stopped"}
 	}
@@ -1010,6 +1049,10 @@ func (s *Server) handleKill(req Request) Response {
 		return Response{Success: false, Error: fmt.Sprintf("session %q not found", req.Name)}
 	}
 
+	if h.managed != nil && h.agentBusy {
+		s.mu.Unlock()
+		return Response{Error: "guarded operation active; wait for completion before killing"}
+	}
 	var proc *os.Process
 	if h.state == StateRunning {
 		if h.done != nil {
@@ -1189,13 +1232,13 @@ func (s *Server) handleInfo(req Request) Response {
 
 func (s *Server) handleClear(req Request) Response {
 	s.mu.Lock()
-	_, exists := s.handles[req.Name]
+	defer s.mu.Unlock()
+	h, exists := s.handles[req.Name]
 	if !exists {
-		s.mu.Unlock()
 		return Response{Success: false, Error: fmt.Sprintf("session %q not found", req.Name)}
 	}
+	if h.agentBusy || (h.managed != nil && h.state == StateRunning) { return Response{Error: "cannot clear an active framed or guarded session"} }
 	storage := s.storage
-	s.mu.Unlock()
 
 	if err := storage.Clear(req.Name); err != nil {
 		return Response{Success: false, Error: fmt.Sprintf("clear: %v", err)}
@@ -1221,6 +1264,10 @@ func (s *Server) handleResize(req Request) Response {
 		return Response{Success: false, Error: fmt.Sprintf("session %q is stopped", req.Name)}
 	}
 
+	if h.managed != nil {
+		s.mu.Unlock()
+		return Response{Error: "resize is not supported in guarded sessions yet"}
+	}
 	p := h.pty
 	if p == nil {
 		s.mu.Unlock()
