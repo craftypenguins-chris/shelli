@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var contextBind bool
 var contextJSON bool
 var contextTimeout int
 
@@ -20,6 +21,19 @@ var contextCmd = &cobra.Command{
 		client := daemon.NewClient()
 		if err := client.EnsureDaemon(); err != nil {
 			return err
+		}
+		var status *daemon.ManagedStatus
+		var err error
+		if contextBind { status, err = client.BindContext(args[0], contextTimeout) } else { status, err = client.ManagedContext(args[0]) }
+		if err != nil { return err }
+		if status != nil {
+			if contextJSON {
+				data, err := json.MarshalIndent(status, "", "  ")
+				if err != nil { return err }; fmt.Println(string(data)); return nil
+			}
+			if status.State != "ready" { return fmt.Errorf("guarded context is %s; inspect with --json", status.State) }
+			fmt.Println(status.Token)
+			return nil
 		}
 		result, err := client.ShellExec(args[0], daemon.ContextProbe, contextTimeout)
 		if err != nil {
@@ -53,6 +67,7 @@ var contextCmd = &cobra.Command{
 }
 
 func init() {
+	contextCmd.Flags().BoolVar(&contextBind, "bind", false, "Verify and bind the initial guarded Bash context after authentication")
 	contextCmd.Flags().BoolVar(&contextJSON, "json", false, "Show context fields and token")
 	contextCmd.Flags().IntVar(&contextTimeout, "timeout", 15, "Maximum seconds to wait for context")
 }
