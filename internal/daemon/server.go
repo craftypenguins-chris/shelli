@@ -108,15 +108,12 @@ func WithMaxOutputSize(size int) ServerOption {
 }
 
 func RuntimeDir() (string, error) {
-	return filepath.Join(os.TempDir(), fmt.Sprintf("shelli-%d", os.Getuid())), nil
+	return filepath.Join(os.TempDir(), fmt.Sprintf("shelli-%d", os.Geteuid())), nil
 }
 
 func NewServer(opts ...ServerOption) (*Server, error) {
 	runtimeDir, err := RuntimeDir()
 	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(runtimeDir, 0700); err != nil {
 		return nil, err
 	}
 
@@ -131,6 +128,7 @@ func NewServer(opts ...ServerOption) (*Server, error) {
 		opt(s)
 	}
 
+	if err := EnsurePrivateDir(s.socketDir); err != nil { return nil, err }
 	if err := s.recoverSessions(); err != nil {
 		return nil, fmt.Errorf("recover sessions: %w", err)
 	}
@@ -145,10 +143,10 @@ func (s *Server) recoverSessions() error {
 	}
 
 	for _, name := range sessions {
+		if err := ValidateSessionName(name); err != nil { return err }
 		meta, err := s.storage.LoadMeta(name)
-		if err != nil {
-			continue
-		}
+		if err != nil { return err }
+		if meta.Name != name { return fmt.Errorf("session metadata name mismatch: %s", name) }
 
 		if meta.State == StateRunning {
 			meta.State = StateStopped
@@ -185,13 +183,23 @@ func (s *Server) socketPath() string {
 
 func (s *Server) Start() error {
 	sockPath := s.socketPath()
-	os.Remove(sockPath)
+	if err := validatePrivateDir(s.socketDir); err != nil { return err }
+	if err := validateSocket(sockPath); err == nil {
+		conn, err := DialPrivateSocket(sockPath, time.Second)
+		if err == nil { conn.Close(); return fmt.Errorf("daemon already listening") }
+		if !daemonAbsent(err) { return err }
+		if err := os.Remove(sockPath); err != nil && !os.IsNotExist(err) { return err }
+	} else if !os.IsNotExist(err) { return err }
 
 	listener, err := net.Listen("unix", sockPath)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	if err := os.Chmod(sockPath, 0600); err != nil { listener.Close(); return err }
+	s.mu.Lock()
+	if s.stopping { s.mu.Unlock(); listener.Close(); return fmt.Errorf("daemon is shutting down") }
 	s.listener = listener
+	s.mu.Unlock()
 
 	if s.stoppedTTL > 0 {
 		go s.runCleanup()
@@ -325,6 +333,8 @@ type Response struct {
 
 func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
+	if err := verifyPeer(conn); err != nil { log.Printf("rejected daemon peer: %v", err); return }
+	conn.SetReadDeadline(time.Now().Add(ClientDeadline))
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("PANIC in handleConn: %v\n%s", r, debug.Stack())
