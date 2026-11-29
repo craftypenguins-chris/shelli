@@ -34,7 +34,7 @@ func TestDaemonLifecycleControls(t *testing.T) {
 }
 
 func TestDaemonShutdownReservation(t *testing.T) {
-	s, err := NewServer(WithStorage(NewMemoryStorage(1024)), WithSocketDir(t.TempDir()))
+	s, err := NewServer(WithStorage(NewMemoryStorage(1024)), WithSocketDir(privateTestDir(t)))
 	if err != nil { t.Fatal(err) }
 	defer s.Shutdown()
 	if resp := s.prepareShutdown(false); !resp.Success { t.Fatalf("prepare: %+v", resp) }
