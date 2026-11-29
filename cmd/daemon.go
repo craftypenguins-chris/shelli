@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"log"
-	"net"
 	"errors"
 	"os"
 	"os/signal"
@@ -56,7 +55,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	}
 
 	if daemonLogFileFlag != "" {
-		f, err := os.OpenFile(daemonLogFileFlag, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		f, err := daemon.OpenPrivateFile(daemonLogFileFlag, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
 		if err != nil {
 			return fmt.Errorf("open log file: %w", err)
 		}
@@ -70,8 +69,8 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	// Serialize daemon startup before recovering persistent session metadata.
 	runtimeDir, err := daemon.RuntimeDir()
 	if err != nil { return err }
-	if err := os.MkdirAll(runtimeDir, 0700); err != nil { return err }
-	lock, err := os.OpenFile(filepath.Join(runtimeDir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err := daemon.EnsurePrivateDir(runtimeDir); err != nil { return err }
+	lock, err := daemon.OpenPrivateFile(filepath.Join(runtimeDir, "daemon.lock"), os.O_CREATE|os.O_RDWR)
 	if err != nil { return err }
 	defer lock.Close()
 	lockDeadline := time.Now().Add(2*time.Second)
@@ -85,7 +84,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	}
 	socket, err := daemon.SocketPath()
 	if err != nil { return err }
-	conn, err := net.DialTimeout("unix", socket, time.Second)
+	conn, err := daemon.DialPrivateSocket(socket, time.Second)
 	if err == nil {
 		conn.Close()
 		return fmt.Errorf("daemon already listening")
