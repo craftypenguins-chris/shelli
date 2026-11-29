@@ -18,6 +18,7 @@ type DaemonStatus struct {
 	StoppedSessions int `json:"stopped_sessions"`
 	Stopping bool `json:"stopping,omitempty"`
 	Legacy bool `json:"legacy,omitempty"`
+	AuditFailed bool `json:"audit_failed,omitempty"`
 }
 
 func daemonAbsent(err error) bool {
