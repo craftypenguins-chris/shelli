@@ -34,9 +34,15 @@ var (
 	execStripAnsiFlag bool
 	execJsonFlag      bool
 	execShellFlag bool
+	execExpectHost string
+	execExpectUser string
+	execExpectContext string
 )
 
 func init() {
+	execCmd.Flags().StringVar(&execExpectHost, "expect-host", "", "Require exact remote hostname")
+	execCmd.Flags().StringVar(&execExpectUser, "expect-user", "", "Require exact effective remote username")
+	execCmd.Flags().StringVar(&execExpectContext, "expect-context", "", "Require exact shelli context token")
 	execCmd.Flags().BoolVar(&execShellFlag, "shell", false, "Wait for Bash completion and propagate remote exit status")
 	execCmd.Flags().StringVar(&execWaitFlag, "wait", "", "Wait for regex pattern match")
 	execCmd.Flags().IntVar(&execSettleFlag, "settle", 500, "Wait for N ms of silence (default 500)")
@@ -49,6 +55,15 @@ func runExec(cmd *cobra.Command, args []string) error {
 	name := args[0]
 	input := strings.Join(args[1:], " ")
 
+	guard := daemon.ShellGuard{Host: execExpectHost, User: execExpectUser, Context: execExpectContext}
+	for _, flag := range []string{"expect-host", "expect-user", "expect-context"} {
+		if cmd.Flags().Changed(flag) {
+			value, _ := cmd.Flags().GetString(flag)
+			if !execShellFlag || value == "" {
+				return fmt.Errorf("--%s requires --shell and a nonempty value", flag)
+			}
+		}
+	}
 	hasWait := execWaitFlag != ""
 	hasSettle := cmd.Flags().Changed("settle")
 
@@ -69,7 +84,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 		if !cmd.Flags().Changed("timeout") {
 			timeout = 300
 		}
-		result, err := client.ShellExec(name, input, timeout)
+		result, err := client.ShellExecGuarded(name, input, timeout, guard)
 		if result != nil {
 			if execStripAnsiFlag {
 				result.Output = vterm.StripDefault(result.Output)
@@ -84,6 +99,10 @@ func runExec(cmd *cobra.Command, args []string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if result.GuardRejected {
+			fmt.Fprintln(os.Stderr, "shelli: execution context mismatch or unavailable; command not executed")
+			os.Exit(125)
 		}
 		if result.ExitCode != 0 {
 			os.Exit(result.ExitCode)
