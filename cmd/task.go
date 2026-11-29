@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
+	"context"
 	"time"
 
 	"github.com/schovi/shelli/internal/daemon"
@@ -16,6 +16,8 @@ var taskSession string
 var taskListJSON,taskStatusJSON,taskWaitJSON,taskOutputJSON,taskRaw bool
 var taskWaitTimeout int
 var taskOffset int64
+var taskFollow bool
+var taskPollMS int
 
 func printTaskJSON(value any) error {
 	data,err:=json.MarshalIndent(value,"","  ")
@@ -33,17 +35,6 @@ func printTaskStatus(t daemon.TaskStatus,jsonOutput bool) error {
 	if t.Error!="" { fmt.Fprintln(os.Stderr,safeTaskText([]byte(t.Error))) }
 	if t.PersistenceFailed { fmt.Fprintln(os.Stderr,"warning: task metadata persistence failed") }
 	return nil
-}
-
-// Do not send terminal control bytes from an untrusted task to the local
-// terminal. This conservative display mode is byte-oriented, not a full
-// terminal emulator. Raw output is explicitly opt-in.
-func safeTaskText(data []byte) string {
-	var b strings.Builder
-	for _,c:=range data {
-		if c=='\n' || c=='\t' || (c>=32 && c<=126) { b.WriteByte(c) } else { fmt.Fprintf(&b,"\\x%02x",c) }
-	}
-	return b.String()
 }
 
 var taskListCmd=&cobra.Command{
@@ -65,30 +56,22 @@ var taskStatusCmd=&cobra.Command{
 	},
 }
 var taskOutputCmd=&cobra.Command{
-	Use:"output TASK_ID",Args:cobra.ExactArgs(1),Short:"Read a snapshot of captured task output",
+	Use:"output TASK_ID",Args:cobra.ExactArgs(1),Short:"Read or follow captured task output",
 	RunE:func(cmd *cobra.Command,args []string)error{
-		if taskOffset<0 || (taskOutputJSON && taskRaw) { return fmt.Errorf("invalid output options") }
+		if taskOffset<0 || (taskOutputJSON && (taskRaw || taskFollow)) { return fmt.Errorf("invalid output options: --json is single-page only") }
+		if taskPollMS<50 || taskPollMS>5000 { return fmt.Errorf("--poll-ms must be 50–5000") }
 		client:=daemon.NewClient()
-		chunk,err:=client.TaskOutput(args[0],taskOffset)
-		if err!=nil { return err }
-		if taskOutputJSON { return printTaskJSON(chunk) }
-		// The first snapshot defines the upper bound even if more arrives.
-		end:=chunk.Status.OutputBytes
-		offset:=taskOffset
-		for {
-			n:=min(int64(len(chunk.Data)),end-offset)
-			if n<0 { return fmt.Errorf("invalid task output response") }
-			data:=chunk.Data[:n]
-			if taskRaw { _,err=os.Stdout.Write(data) } else { _,err=fmt.Print(safeTaskText(data)) }
+		if taskOutputJSON {
+			chunk,err:=client.TaskOutput(args[0],taskOffset)
 			if err!=nil { return err }
-			offset+=n
-			if offset>=end { break }
-			if n==0 { return fmt.Errorf("task output ended before snapshot boundary") }
-			chunk,err=client.TaskOutput(args[0],offset)
-			if err!=nil { return err }
+			return printTaskJSON(chunk)
 		}
-		if chunk.Status.DroppedBytes>0 { fmt.Fprintf(os.Stderr,"shelli: task output truncated; %d bytes omitted\n",chunk.Status.DroppedBytes) }
-		return nil
+		if taskFollow {
+			_,err:=followTask(client,args[0],taskOffset,taskRaw,time.Duration(taskPollMS)*time.Millisecond)
+			return err
+		}
+		_,err:=observeTask(context.Background(),client,args[0],taskObserveOptions{offset:taskOffset,raw:taskRaw},os.Stdout,os.Stderr)
+		return err
 	},
 }
 var taskWaitCmd=&cobra.Command{
@@ -120,6 +103,8 @@ func init(){
 	taskStatusCmd.Flags().BoolVar(&taskStatusJSON,"json",false,"Output JSON")
 	taskWaitCmd.Flags().BoolVar(&taskWaitJSON,"json",false,"Output JSON")
 	taskWaitCmd.Flags().IntVar(&taskWaitTimeout,"timeout",0,"Observer timeout in seconds (0 waits indefinitely; never cancels task)")
+	taskOutputCmd.Flags().BoolVarP(&taskFollow,"follow","f",false,"Follow until task finishes; Ctrl+C detaches observer only")
+	taskOutputCmd.Flags().IntVar(&taskPollMS,"poll-ms",100,"Follow poll interval (50–5000 milliseconds)")
 	taskOutputCmd.Flags().Int64Var(&taskOffset,"offset",0,"Start at captured byte offset")
 	taskOutputCmd.Flags().BoolVar(&taskOutputJSON,"json",false,"Return one page with base64 data and next_offset")
 	taskOutputCmd.Flags().BoolVar(&taskRaw,"raw",false,"Write unfiltered bytes (may contain unsafe terminal controls)")
