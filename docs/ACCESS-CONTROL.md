@@ -63,15 +63,15 @@ No live remote files or other users' daemons should be touched.
 
 ## Planned access-control work
 
-1. Controlled enter/leave: explicit human-approved elevated transitions,
+1. Controlled enter/leave (validated on Teleport with observed Duo approval): explicit human-approved elevated transitions,
    verify source and destination under the per-session lease. No automatic
    MFA, no raw-input bypass, no implicit escalation.
-2. Expiring elevated authorization: explicit maximum lifetime and idle
-   timeout; deny new privileged operations on expiry. Attempt verified
-   leave when idle, quarantine or terminate according to policy if busy.
-   Expiry is not a promise that an existing remote process stopped.
-   Do not auto-renew. Define default TTLs and recovery before shipping.
-3. Structured audit events (separate from transcript): identity, session
+2. Expiring elevated authorization (implemented, validation pending): sudo
+   and Docker default to 30m lifetime and 10m idle, inherited by descendants.
+   Deny new operations on expiry; do not silently return to another context.
+   Explicit verified leave or session closure is required. Expiry does not
+   cancel admitted work or revoke OS permissions. No automatic renewal.
+3. Structured audit events (initial implementation, validation pending): identity, session
    instance/generation, operation type, result, transitions, denials,
    lifecycle and filesystem modifications. Avoid secret input, file payloads
    and raw commands by default; retention/permissions and external Teleport
@@ -95,3 +95,8 @@ arbitrary commands, and external session recording are outside the private
 daemon's isolation guarantee. The implementation validates private paths
 and opened files but does not claim a general sandbox for arbitrary untrusted
 mounts/filesystems or a race-proof multi-user broker.
+
+The initial audit file is security-audit.jsonl (0600), stored in the runtime
+directory. Audit failure is surfaced via daemon status --json. Audit writes
+are best effort, not a fail-closed service. Rotation and complete event
+coverage remain planned. See AGENT-EXECUTION.md for policy and recovery.
