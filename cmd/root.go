@@ -32,6 +32,7 @@ func init() {
 	rootCmd.AddCommand(readCmd)
 	rootCmd.AddCommand(sendCmd)
 	rootCmd.AddCommand(execCmd)
+	rootCmd.AddCommand(taskCmd)
 	rootCmd.AddCommand(contextCmd)
 	rootCmd.AddCommand(enterCmd)
 	rootCmd.AddCommand(leaveCmd)
