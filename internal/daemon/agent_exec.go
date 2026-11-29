@@ -157,6 +157,8 @@ func (s *Server) handleShellExec(req Request) Response {
 		s.mu.Unlock()
 		return Response{Error: "command exceeds safe PTY line length; use a script"}
 	}
+	var active ContextFrame
+	if h.managed != nil && !binding && len(h.managed.stack)>0 { active=h.managed.stack[len(h.managed.stack)-1] }
 	h.agentBusy = true
 	p := h.pty
 	s.mu.Unlock()
@@ -170,6 +172,33 @@ func (s *Server) handleShellExec(req Request) Response {
 		s.mu.Unlock()
 	}()
 
+	// Do not inject commands into an unexpected prompt. In managed mode
+	// the previous command may have completed just before Bash redraws PS1.
+	if active.Token != "" {
+		readyDeadline:=time.Now().Add(2*time.Second)
+		for {
+			s.mu.Lock()
+			if s.handles[req.Name]!=h || h.state!=StateRunning {
+				s.mu.Unlock()
+				return Response{Error:"session stopped before command was sent"}
+			}
+			raw,err:=s.storage.ReadAll(req.Name)
+			if err!=nil { s.mu.Unlock(); return Response{Error:err.Error()} }
+			if active.enterID!="" {
+				if _,done:=parseShellFrame(string(raw),active.enterID); done {
+					h.agentPoisoned=true
+					completed=true
+					s.mu.Unlock()
+					return Response{Success:true,Data:ShellResult{Completed:true,GuardRejected:true,ExitCode:125}}
+				}
+			}
+			ready:=managedPromptReady(string(raw),active.prompt)
+			s.mu.Unlock()
+			if ready { break }
+			if !time.Now().Before(readyDeadline) { return Response{Error:"expected managed Bash prompt not observed; command not sent; recreate session"} }
+			time.Sleep(50*time.Millisecond)
+		}
+	}
 	if _, err := p.File().WriteString(wire); err != nil {
 		return Response{Error: err.Error()}
 	}
