@@ -16,6 +16,7 @@ type ShellResult struct {
 	Output string `json:"output"`
 	ExitCode int `json:"exit_code"`
 	Completed bool `json:"completed"`
+	GuardRejected bool `json:"guard_rejected,omitempty"`
 }
 
 // bashQuote encodes input on a single physical terminal line.
@@ -37,8 +38,42 @@ func bashQuote(input string) string {
 	return b.String()
 }
 
+// ContextProbe runs without changing the calling shell. $$ identifies the
+// interactive Bash process even inside command substitution.
+const ContextProbe = "( h=$(command hostname) && u=$(command id -un) && b=$(command cat /proc/sys/kernel/random/boot_id) && p=$(command readlink /proc/self/ns/pid) && m=$(command readlink /proc/self/ns/mnt) && [[ -n $h && -n $u && -n $b && -n $p && -n $m ]] && builtin printf '%s|%s|%s|%s|%s|%s|%s' \"$h\" \"$u\" \"$EUID\" \"$$\" \"$b\" \"$p\" \"$m\" )"
+
+type ShellGuard struct {
+	Host string
+	User string
+	Context string
+}
+
+func (g ShellGuard) enabled() bool {
+	return g.Host != "" || g.User != "" || g.Context != ""
+}
+
 func shellFrame(id, input string) string {
-	return fmt.Sprintf("builtin printf '\\036%s:B\\037'; if builtin eval %s; then builtin printf '\\036%s:E:0\\037'; else builtin printf '\\036%s:E:%%s\\037' \"$?\"; fi\n", id, bashQuote(input), id, id)
+	return guardedShellFrame(id, input, ShellGuard{})
+}
+
+func guardedShellFrame(id, input string, g ShellGuard) string {
+	begin := fmt.Sprintf("builtin printf '\\036%s:B\\037'; ", id)
+	finish := fmt.Sprintf("if builtin eval %s; then builtin printf '\\036%s:E:0\\037'; else builtin printf '\\036%s:E:%%s\\037' \"$?\"; fi", bashQuote(input), id, id)
+	if !g.enabled() {
+		return begin + finish + "\n"
+	}
+	var checks []string
+	if g.Host != "" {
+		checks = append(checks, "actual=$(command hostname) && [[ $actual == "+bashQuote(g.Host)+" ]]")
+	}
+	if g.User != "" {
+		checks = append(checks, "actual=$(command id -un) && [[ $actual == "+bashQuote(g.User)+" ]]")
+	}
+	if g.Context != "" {
+		checks = append(checks, "actual=$("+ContextProbe+") && [[ $actual == "+bashQuote(g.Context)+" ]]")
+	}
+	return begin + "if ( " + strings.Join(checks, " && ") + " ); then " + finish +
+		fmt.Sprintf("; else builtin printf '\\036%s:R:125\\037'; fi\n", id)
 }
 
 func parseShellFrame(raw, id string) (ShellResult, bool) {
@@ -48,16 +83,16 @@ func parseShellFrame(raw, id string) (ShellResult, bool) {
 		return ShellResult{}, false
 	}
 	out := raw[i+len(start):]
-	re := regexp.MustCompile("\x1e" + regexp.QuoteMeta(id) + ":E:([0-9]{1,3})\x1f")
+	re := regexp.MustCompile("\x1e" + regexp.QuoteMeta(id) + ":([ER]):([0-9]{1,3})\x1f")
 	m := re.FindStringSubmatchIndex(out)
 	if m == nil {
 		return ShellResult{Output: out}, false
 	}
-	code, err := strconv.Atoi(out[m[2]:m[3]])
+	code, err := strconv.Atoi(out[m[4]:m[5]])
 	if err != nil || code > 255 {
 		return ShellResult{Output: out[:m[0]]}, false
 	}
-	return ShellResult{Output: out[:m[0]], ExitCode: code, Completed: true}, true
+	return ShellResult{Output: out[:m[0]], ExitCode: code, Completed: true, GuardRejected: out[m[2]:m[3]] == "R"}, true
 }
 
 // handleShellExec serializes framed commands on an idle Bash PTY.
@@ -74,7 +109,14 @@ func (s *Server) handleShellExec(req Request) Response {
 		return Response{Error: err.Error()}
 	}
 	id := hex.EncodeToString(nonce[:])
-	wire := shellFrame(id, req.Input)
+	guard := ShellGuard{Host: req.ExpectHost, User: req.ExpectUser, Context: req.ExpectContext}
+	if strings.ContainsRune(guard.Host+guard.User+guard.Context, 0) {
+		return Response{Error: "NUL is not supported in context expectations"}
+	}
+	if req.Action == "shell-exec-guarded" && !guard.enabled() {
+		return Response{Error: "guarded execution requires an expectation"}
+	}
+	wire := guardedShellFrame(id, req.Input, guard)
 	if len(wire) > 3500 {
 		return Response{Error: "command exceeds safe PTY line length; use a script"}
 	}
@@ -131,10 +173,19 @@ func (s *Server) handleShellExec(req Request) Response {
 }
 
 func (c *Client) ShellExec(name, input string, timeout int) (*ShellResult, error) {
+	return c.ShellExecGuarded(name, input, timeout, ShellGuard{})
+}
+
+func (c *Client) ShellExecGuarded(name, input string, timeout int, guard ShellGuard) (*ShellResult, error) {
 	if timeout < 1 || timeout > 3600 {
 		return nil, fmt.Errorf("shell timeout must be between 1 and 3600 seconds")
 	}
-	resp, err := c.send(Request{Action: "shell-exec", Name: name, Input: input, TimeoutSec: timeout})
+	action := "shell-exec"
+	if guard.enabled() {
+		action = "shell-exec-guarded"
+	}
+	resp, err := c.send(Request{Action: action, Name: name, Input: input, TimeoutSec: timeout,
+		ExpectHost: guard.Host, ExpectUser: guard.User, ExpectContext: guard.Context})
 	if err != nil {
 		return nil, err
 	}
