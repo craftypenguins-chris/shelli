@@ -16,6 +16,8 @@ type frameCapture struct {
 	output []byte
 	limit int
 	dropped int64
+	rolling bool
+	ringStart int
 	started,done,rejected bool
 	exitCode int
 }
@@ -26,9 +28,57 @@ func newFrameCapture(id string,limit int) *frameCapture {
 
 func (f *frameCapture) appendOutput(data []byte) {
 	if !f.started || len(data)==0 { return }
+	if f.rolling {
+		f.appendRolling(data)
+		return
+	}
 	n:=min(len(data),max(0,f.limit-len(f.output)))
 	f.output=append(f.output,data[:n]...)
 	f.dropped+=int64(len(data)-n)
+}
+
+// The rolling capture keeps the most recent limit bytes. Once full, output
+// is a circular buffer; appending does not copy the entire retained window.
+func (f *frameCapture) appendRolling(data []byte) {
+	if len(data)>=f.limit {
+		f.dropped+=int64(len(f.output)+len(data)-f.limit)
+		f.output=append(f.output[:0],data[len(data)-f.limit:]...)
+		f.ringStart=0
+		return
+	}
+	n:=min(len(data),f.limit-len(f.output))
+	f.output=append(f.output,data[:n]...)
+	data=data[n:]
+	if len(data)==0 { return }
+	first:=min(len(data),f.limit-f.ringStart)
+	copy(f.output[f.ringStart:],data[:first])
+	copy(f.output,data[first:])
+	f.ringStart=(f.ringStart+len(data))%f.limit
+	f.dropped+=int64(len(data))
+}
+
+// page uses absolute byte offsets for rolling captures. All data is copied
+// under the session lock; slow readers never pin or mutate the ring.
+func (f *frameCapture) page(start,end int64) []byte {
+	n:=int(end-start)
+	if n==0 { return []byte{} }
+	relative:=int(start)
+	if f.rolling { relative=int(start-f.dropped) }
+	i:=(f.ringStart+relative)%len(f.output)
+	first:=min(n,len(f.output)-i)
+	data:=make([]byte,n)
+	copy(data,f.output[i:i+first])
+	copy(data[first:],f.output[:n-first])
+	return data
+}
+
+func (f *frameCapture) outputStart() int64 {
+	if f.rolling { return f.dropped }
+	return 0
+}
+
+func (f *frameCapture) outputEnd() int64 {
+	return f.outputStart()+int64(len(f.output))
 }
 
 func suffixPrefix(data,prefix []byte) int {
@@ -89,7 +139,7 @@ func (f *frameCapture) feed(data []byte) {
 }
 
 func (f *frameCapture) result() ShellResult {
-	return ShellResult{Output:string(f.output),ExitCode:f.exitCode,Completed:f.done,GuardRejected:f.rejected,OutputTruncated:f.dropped>0,DroppedBytes:f.dropped}
+	return ShellResult{Output:string(f.page(f.outputStart(),f.outputEnd())),ExitCode:f.exitCode,Completed:f.done,GuardRejected:f.rejected,OutputTruncated:f.dropped>0,DroppedBytes:f.dropped}
 }
 
 // All helpers below are called with Server.mu held.
