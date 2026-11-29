@@ -33,6 +33,8 @@ func init() {
 	rootCmd.AddCommand(sendCmd)
 	rootCmd.AddCommand(execCmd)
 	rootCmd.AddCommand(contextCmd)
+	rootCmd.AddCommand(enterCmd)
+	rootCmd.AddCommand(leaveCmd)
 	rootCmd.AddCommand(stopCmd)
 	rootCmd.AddCommand(killCmd)
 	rootCmd.AddCommand(searchCmd)
