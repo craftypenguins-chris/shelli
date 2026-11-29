@@ -1,16 +1,28 @@
 package daemon
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
+// Go's testing.TempDir may create its numbered child with umask-derived
+// permissions. Explicitly secure our own fixture, not any production path.
+func privateTestDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatalf("secure test directory: %v", err)
+	}
+	return dir
+}
+
 func setupTestServer(t *testing.T) (*Client, func()) {
 	t.Helper()
 
-	tmpDir := t.TempDir()
+	tmpDir := privateTestDir(t)
 
 	storage := NewMemoryStorage(1024 * 1024)
 	srv, err := NewServer(
