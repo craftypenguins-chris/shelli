@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -46,6 +47,9 @@ func checkAncestorPath(path string, depth int) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := os.Readlink(path)
 		if err != nil { return err }
+		for _, component := range strings.Split(target, string(os.PathSeparator)) {
+			if component == ".." { return fmt.Errorf("unsafe parent directory alias: %s", path) }
+		}
 		if !filepath.IsAbs(target) { target = filepath.Join(parent, target) }
 		return checkAncestorPath(filepath.Clean(target), depth+1)
 	}
@@ -81,7 +85,16 @@ func EnsurePrivateDir(path string) error {
 // OpenPrivateFile validates the opened inode before any truncation or write.
 // O_NONBLOCK avoids hanging on a malicious FIFO; O_NOFOLLOW rejects symlinks.
 func OpenPrivateFile(path string, flags int) (*os.File, error) {
+	path, err := filepath.Abs(path)
+	if err != nil { return nil, err }
 	if err := checkAncestors(filepath.Dir(path)); err != nil { return nil, err }
+	if info, err := os.Lstat(path); err == nil {
+		st, err := checkOwner(info, path)
+		if err != nil { return nil, err }
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || st.Nlink != 1 {
+			return nil, fmt.Errorf("unsafe private file %s: expected single-link regular file with mode 0600",path)
+		}
+	} else if !os.IsNotExist(err) { return nil, err }
 	fd, err := unix.Open(path, (flags &^ os.O_TRUNC)|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
 	if err != nil { return nil, &os.PathError{Op:"open", Path:path, Err:err} }
 	f := os.NewFile(uintptr(fd), path)
@@ -113,6 +126,8 @@ func validateSocket(path string) error {
 // A legacy socket may have mode 0755 inside a private directory; allow this
 // for same-user upgrades. New servers explicitly set mode 0600.
 func DialPrivateSocket(path string, timeout time.Duration) (net.Conn,error) {
+	path, err := filepath.Abs(path)
+	if err != nil { return nil, err }
 	if err := validateSocket(path); err != nil { return nil,err }
 	conn,err := net.DialTimeout("unix",path,timeout)
 	if err != nil { return nil,err }
