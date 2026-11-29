@@ -108,9 +108,10 @@ Future lifecycle enhancements in Phase 5.
 3A/3B local and two-session Teleport integration passed on 2026-11-29.
 Guarded custom launchers use @SHELLI_BASH@ for the nonce prompt and explicit
 context --bind. See AGENT-EXECUTION.md and tests/managed-context.sh.
-3C private-daemon access hardening committed; test validation pending.
-See [ACCESS-CONTROL.md](ACCESS-CONTROL.md). Controlled transitions and recovery
-are not shipped yet.
+3C local unit, CLI lifecycle/access and managed local/Teleport regressions
+passed on 2026-11-29; distinct-UID test still pending. See ACCESS-CONTROL.md.
+3D controlled sudo/Docker/nested Bash transitions and context stack committed;
+validation pending. Basic tree/JSON reporting included. Recovery and TTLs pending.
 
 Proposed CLI:
     shelli create dev-user --guarded --expect-host HOST --expect-user USER --cmd '...'
@@ -345,9 +346,9 @@ and earlier research. Use architectural lessons, review licensing before
 copying code/dependencies; preserve MIT licensing. No permanent helper or
 mount required for initial implementation. Select backend after measurement.
 
-Immediate next work: validate Phase 3C access hardening with Go and isolated
-CLI regressions, then implement verified transitions (3D), reporting (3E),
-and authorization expiry/recovery (3F). Start local CI early.
+Immediate next work: validate Phase 3D with Go and managed-transition CLI
+regressions including approved fresh-auth sudo/Duo and Docker; then finish
+reporting (3E), authorization expiry/recovery (3F). Start local CI early.
 No filesystem writes, detached task promises or native mounts until their
 prerequisites and acceptance gates pass.
 
