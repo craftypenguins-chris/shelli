@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 )
 
@@ -13,6 +14,9 @@ type managedContext struct {
 	generation int
 	stack []ContextFrame
 	transition string
+	markerTail string
+	uncertainReason string
+	expiryReason string
 }
 
 type ManagedStatus struct {
@@ -31,6 +35,8 @@ type ManagedStatus struct {
 	Generation int `json:"generation"`
 	Depth int `json:"depth"`
 	Stack []ContextFrame `json:"stack,omitempty"`
+	UncertainReason string `json:"uncertain_reason,omitempty"`
+	ExpiryReason string `json:"expiry_reason,omitempty"`
 }
 
 func recoverManaged(meta *SessionMeta) *managedContext {
@@ -53,6 +59,8 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	m := h.managed
 	if m == nil { return nil }
 	status := &ManagedStatus{InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
+	status.UncertainReason=m.uncertainReason
+	status.ExpiryReason=m.expiryReason
 	status.Stack = append([]ContextFrame(nil),m.stack...)
 	if len(m.stack)>0 { status.Depth=len(m.stack)-1 }
 	switch {
@@ -60,6 +68,7 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	case h.agentPoisoned: status.State = "uncertain"
 	case m.transition != "": status.State = m.transition
 	case h.agentBusy: status.State = "executing"
+	case m.expiryReason != "": status.State = "expired"
 	case m.token == "": status.State = "unbound"
 	default: status.State = "ready"
 	}
@@ -75,6 +84,7 @@ func (s *Server) handleManagedStatus(name string) Response {
 	defer s.mu.Unlock()
 	h := s.handles[name]
 	if h == nil { return Response{Error:fmt.Sprintf("session %q not found", name)} }
+	s.refreshManagedLocked(h,time.Now())
 	return Response{Success:true, Data:managedStatus(h)}
 }
 
