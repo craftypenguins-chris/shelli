@@ -160,8 +160,8 @@ func (s *Server) finishTaskLocked(h *sessionHandle,t *taskRecord,resp Response,a
 	}
 	t.status=t.snapshot()
 	s.persistTaskLocked(t)
-	if h.activeTask==t.status.ID { h.activeTask="" }
 	s.auditLocked(h,"task_finish",t.status.State)
+	if h.activeTask==t.status.ID { h.activeTask="" }
 	close(t.done)
 }
 
