@@ -181,7 +181,7 @@ Proposed CLI:
     shelli task cancel TASK_ID
     shelli task input TASK_ID ...
 
-4A. Initial slice implemented, validation pending: incremental command/transition
+4A. Initial slice validated locally and via Teleport/sudo/Docker on 2026-11-29: incremental command/transition
 frame capture before history, bounded output, prompt suffix observation, atomic
 terminal cursor reads, eviction accounting and named follow readers. Full safe
 OSC/DCS filtering and private machine payload routing remain outstanding.
@@ -191,7 +191,12 @@ scans. Preserve visible terminal behavior. Atomic read+cursor advancement,
 including same-cursor concurrency, truncation and memory backend. Filter or
 escape OSC/DCS/control responses safely, test split sequences, distinguish
 raw vs safe output. Do not imply true separate stdout/stderr from a PTY.
-4B. Task records with session instance, context generation, start/end,
+4B. Initial implementation committed, validation pending: guarded-only detached
+execution, durable acceptance/terminal metadata, bounded volatile task output,
+status/list/output/wait, nonzero exit propagation and unknown recovery. Task
+output snapshots use independent byte offsets and conservative terminal-safe
+ASCII display. Full streaming/follow and cancellation remain 4C/4D.
+Task records with session instance, context generation, start/end,
 state, result, output offsets and completion certainty. States queued only if
 explicitly supported; otherwise starting/running/completed/failed/cancelled/
 unknown. A remote nonzero exit is a completed task, not transport failure.
