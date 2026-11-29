@@ -63,6 +63,8 @@ type sessionHandle struct {
 type Server struct {
 	mu      sync.Mutex
 	handles map[string]*sessionHandle
+	stopping bool
+	shutdownOnce sync.Once
 
 	socketDir string
 	storage   OutputStorage
@@ -238,9 +240,14 @@ func (s *Server) cleanupExpiredSessions() {
 }
 
 func (s *Server) Shutdown() {
+	s.shutdownOnce.Do(s.shutdown)
+}
+
+func (s *Server) shutdown() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.stopping = true
 	close(s.cleanupStopChan)
 
 	for _, h := range s.handles {
@@ -256,8 +263,15 @@ func (s *Server) Shutdown() {
 			}
 			if h.cmd != nil {
 				h.cmd.Process.Kill()
-				h.cmd.Wait()
+				// captureOutput owns cmd.Wait; do not race it here.
 			}
+			h.state = StateStopped
+			now := time.Now()
+			h.stoppedAt = &now
+			s.storage.UpdateMeta(h.name, func(meta *SessionMeta) {
+				meta.State = StateStopped
+				meta.StoppedAt = &now
+			})
 		}
 	}
 
@@ -265,10 +279,10 @@ func (s *Server) Shutdown() {
 		s.listener.Close()
 		s.listener = nil
 	}
-	os.Remove(s.socketPath())
 }
 
 type Request struct {
+	Force bool `json:"force,omitempty"`
 	ExpectHost string `json:"expect_host,omitempty"`
 	ExpectUser string `json:"expect_user,omitempty"`
 	ExpectContext string `json:"expect_context,omitempty"`
@@ -321,7 +335,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	if req.Version != ProtocolVersion && req.Version != 0 {
 		s.sendResponse(conn, Response{
 			Success: false,
-			Error: fmt.Sprintf("protocol version mismatch: client=%d, daemon=%d. Restart daemon with: shelli daemon --stop && shelli daemon", req.Version, ProtocolVersion),
+			Error: fmt.Sprintf("protocol version mismatch: client=%d, daemon=%d. Restart daemon with: shelli daemon restart", req.Version, ProtocolVersion),
 		})
 		return
 	}
@@ -352,6 +366,15 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleResize(req)
 	case "size":
 		resp = s.handleSize(req)
+	case "daemon-status":
+		resp = s.handleDaemonStatus()
+	case "daemon-shutdown":
+		resp = s.prepareShutdown(req.Force)
+		s.sendResponse(conn, resp)
+		if resp.Success {
+			s.Shutdown()
+		}
+		return
 	case "ping":
 		resp = Response{Success: true, Data: "pong"}
 	default:
@@ -365,6 +388,36 @@ func (s *Server) sendResponse(conn net.Conn, resp Response) {
 	json.NewEncoder(conn).Encode(resp)
 }
 
+// prepareShutdown checks and reserves shutdown under the same lock as create.
+func (s *Server) prepareShutdown(force bool) Response {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return Response{Error: "daemon is already shutting down"}
+	}
+	for _, h := range s.handles {
+		if h.state == StateRunning && !force {
+			return Response{Error: "active sessions exist; stop them first or use --force"}
+		}
+	}
+	s.stopping = true
+	return Response{Success: true}
+}
+
+func (s *Server) handleDaemonStatus() Response {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping}
+	for _, h := range s.handles {
+		if h.state == StateRunning {
+			status.ActiveSessions++
+		} else {
+			status.StoppedSessions++
+		}
+	}
+	return Response{Success: true, Data: status}
+}
+
 func (s *Server) handleCreate(req Request) Response {
 	if err := ValidateSessionName(req.Name); err != nil {
 		return Response{Success: false, Error: err.Error()}
@@ -372,6 +425,10 @@ func (s *Server) handleCreate(req Request) Response {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.stopping {
+		return Response{Error: "daemon is shutting down"}
+	}
 
 	if h, exists := s.handles[req.Name]; exists {
 		if req.IfNotExists && h.state == StateRunning {
