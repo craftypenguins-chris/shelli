@@ -20,6 +20,8 @@ type SessionMeta struct {
 	State     SessionState `json:"state"`
 	CreatedAt time.Time    `json:"created_at"`
 	StoppedAt *time.Time   `json:"stopped_at,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	LauncherExitCode *int `json:"launcher_exit_code,omitempty"`
 	ReadPos   int64            `json:"read_pos"`
 	OutputDropped int64 `json:"output_dropped,omitempty"`
 	ReadDropped int64 `json:"read_dropped,omitempty"`
