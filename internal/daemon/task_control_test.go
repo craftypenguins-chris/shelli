@@ -78,3 +78,21 @@ func TestManagedTaskControl(t *testing.T) {
 	result,err:=c.ShellExec("control-test","printf healthy",5)
 	if err!=nil || result.Output!="healthy" || result.ExitCode!=0 { t.Fatalf("post-cancel execution: %+v %v",result,err) }
 }
+
+func TestIgnoredTaskInterruptQuarantines(t *testing.T) {
+	host,user:=managedIdentity(t)
+	c,cleanup:=setupTestServer(t)
+	defer cleanup()
+	st:=createManaged(t,c,"ignored-int",host,user,"")
+	waitManagedPrompt(t,c,"ignored-int",st)
+	if _,err:=c.BindContext("ignored-int",5); err!=nil { t.Fatal(err) }
+	task,err:=c.StartTask("ignored-int","(trap '' INT; printf ignoring-interrupt; sleep 4)",2,ShellGuard{})
+	if err!=nil { t.Fatal(err) }
+	waitTaskText(t,c,task.ID,"ignoring-interrupt")
+	if _,err=c.CancelTask(task.ID); err!=nil { t.Fatal(err) }
+	got:=waitTaskState(t,c,task.ID)
+	if got.State!="unknown" || got.ExitCode!=nil || got.ContextVerified { t.Fatalf("unverified interrupt: %+v",got) }
+	ctx,err:=c.ManagedContext("ignored-int")
+	if err!=nil || ctx.State!="uncertain" { t.Fatalf("session not quarantined: %+v %v",ctx,err) }
+	if _,err=c.ShellExec("ignored-int","printf MUST_NOT_RUN",5); err==nil { t.Fatal("quarantined session accepted execution") }
+}
