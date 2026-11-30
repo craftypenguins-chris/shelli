@@ -125,7 +125,7 @@ func (s *Server) handleShellExec(req Request) Response {
 	s.mu.Lock()
 	h := s.handles[req.Name]
 	if s.stopping { s.mu.Unlock(); return Response{Error:"daemon is shutting down"} }
-	if h == nil || h.state != StateRunning || h.pty == nil || h.screen != nil {
+	if h == nil || h.state != StateRunning || h.transportLost || h.pty == nil || h.screen != nil {
 		s.mu.Unlock()
 		return Response{Error: "shell execution requires a running non-TUI Bash session"}
 	}
@@ -146,7 +146,8 @@ func (s *Server) handleShellExec(req Request) Response {
 		s.mu.Unlock()
 		return Response{Error:"privileged context expired; explicitly leave or close session; command not sent"}
 	}
-	binding := req.Action == "context-bind"
+	binding := req.Action == "context-bind" || req.Action == "context-bind-instance"
+	if req.Action=="context-bind-instance" && (h.managed==nil || req.ExpectedInstance=="" || req.ExpectedInstance!=h.managed.instance) { s.mu.Unlock(); return Response{Error:"session instance changed before bind"} }
 	if binding {
 		if h.managed == nil || h.managed.token != "" {
 			s.mu.Unlock()
@@ -215,7 +216,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		readyDeadline:=time.Now().Add(2*time.Second)
 		for {
 			s.mu.Lock()
-			if s.handles[req.Name]!=h || h.state!=StateRunning {
+			if s.handles[req.Name]!=h || h.state!=StateRunning || h.transportLost {
 				s.mu.Unlock()
 				return Response{Error:"session stopped before command was sent"}
 			}
@@ -236,7 +237,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		}
 	}
 	s.mu.Lock()
-	if s.stopping || s.handles[req.Name]!=h || h.state!=StateRunning { s.mu.Unlock(); return Response{Error:"session stopped before command was sent"} }
+	if s.stopping || s.handles[req.Name]!=h || h.state!=StateRunning || h.transportLost { s.mu.Unlock(); return Response{Error:"session stopped before command was sent"} }
 	if h.managed!=nil {
 		// Recheck before admitting work, including idle deadline even while reserved.
 		if reason:=expiredContext(h.managed,time.Now(),false); reason!="" { h.managed.expiryReason=reason }
@@ -257,7 +258,7 @@ func (s *Server) handleShellExec(req Request) Response {
 	for {
 		s.mu.Lock()
 		same := s.handles[req.Name] == h
-		running := h.state == StateRunning
+		running := h.state == StateRunning && !h.transportLost
 		completed = capture.done
 		now:=time.Now()
 		verifyReturn,interrupted,controlFailed,contextLost:=false,false,false,false
@@ -300,7 +301,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		}
 		if completed {
 			s.mu.Lock()
-			if s.handles[req.Name] != h || h.state != StateRunning {
+			if s.handles[req.Name] != h || h.state != StateRunning || h.transportLost {
 				completed=false
 				s.mu.Unlock()
 				return Response{Error: "session stopped or replaced; outcome uncertain", Data:result}
