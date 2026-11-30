@@ -6,7 +6,7 @@ bin=${SHELLI_BIN:-"$root/shelli"}
 bin=$(realpath "$bin")
 [[ -x $bin ]] || { echo "Build shelli first" >&2; exit 1; }
 export TMPDIR
-TMPDIR=$(mktemp -d /tmp/shelli-lifecycle.XXXXXXXX)
+TMPDIR=$(mktemp -d "${SHELLI_TEST_TMP_ROOT:-/tmp}/shelli-lifecycle.XXXXXXXX")
 cleanup() {
   local rc=$?
   trap - EXIT
