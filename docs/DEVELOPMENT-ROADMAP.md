@@ -389,3 +389,11 @@ The initial sequential local runner passed all nine selected suites. The
 runner now defaults to eight workers, with --jobs 1 available for diagnosis.
 Remote suites require a successful bounded noninteractive SSH preflight;
 privileged suites remain sequential. Parallel runner validation is pending.
+
+Full parallel baseline on 2026-11-29: 17 suites passed, including Go race,
+Teleport preflight, local/remote and both privileged transition suites, in
+88.1s. Optional per-test skips may still exist. Phase 4D implementation now
+adds guarded task interrupt and cooperative input, post-control verification,
+quarantine on uncertain return, and cumulative normal/privileged regressions.
+Phase 4D validation pending; generic raw interactive input, process-tree kill
+and safe legacy terminal display are not implemented.
