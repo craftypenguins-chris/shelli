@@ -10,6 +10,8 @@ not restart the daemon you use for normal work or overwrite your binary.
 
     bash tests/run-all.sh
     bash tests/run-all.sh --race
+    bash tests/run-all.sh --jobs 1
+    bash tests/run-all.sh --jobs 4
     bash tests/run-all.sh --remote --teleport HOST --expect-host FQDN --expect-user USER
     bash tests/run-all.sh --privileged --teleport HOST --expect-host FQDN --expect-user USER --container NAME
     bash tests/run-all.sh --full --teleport HOST --expect-host FQDN --expect-user USER --container NAME
@@ -37,13 +39,35 @@ separately in an authorized disposable Linux environment, not by running
 the entire suite as root on a production system. Real Duo denial and
 timeout remain separately approved manual scenarios.
 
+## Parallel execution and authentication
+
+Eight concurrent suites by default. Use --jobs 1 for sequential diagnosis
+or --jobs N (1–64) to adjust the suite worker pool. Go build, tests, vet and
+optional race checks may overlap; local integration begins after a successful
+build. Remote integration additionally requires successful Teleport preflight.
+Privileged suites always run individually after the worker pool has drained.
+The worker count limits concurrent suites, not individual Go compiler processes
+or remote SSH sessions created within a suite. Reduce it on a small host or
+if Teleport connection limits cause contention.
+
+Before running remote or privileged tiers, check tsh status and, if necessary,
+complete tsh login interactively in your own terminal. The runner performs a
+bounded, noninteractive SSH preflight (tsh ssh --no-relogin --request-mode=off
+HOST true). A failed preflight is reported as a failure; remote and privileged
+suites are skipped, while local tests continue. Test SSH launchers also disable
+automatic relogin and access requests. The runner never supplies credentials
+and does not bypass per-session authentication policies. A successful preflight
+is not a guarantee that credentials remain valid throughout the run. A client
+version that lacks these flags will fail the preflight; inspect its log.
+
 ## Results and isolation
 
 The runner prints per-suite status, duration, log path and final totals.
 Each run creates a private results directory under /tmp by default.
 Use --log-dir DIRECTORY to change the parent; each invocation creates a
 new subdirectory. results.json contains suite-level passed/failed/skipped
-counts, individual exit codes and durations, and Go test-event counts
+counts, individual exit codes and durations, selected worker count, total elapsed wall
+clock time, and Go test-event counts
 (including skipped tests). Go logs retain the original JSON event stream.
 Tests continue after independent failures; CLI cases skip if the build
 fails. Exit 0 means all selected suites passed, exit 1 means a failure,
@@ -85,4 +109,6 @@ Teleport credentials or real MFA. A dedicated SSH/Docker fixture and
 approved release-validation environment remain future work. Formatting
 and broader static-analysis cleanup are separate from this runner.
 
-The runner and workflow are implemented, awaiting execution validation.
+Sequential local runner validation passed (9 suites, 0 failures, 7 opt-in
+suites skipped). The parallel scheduler, Teleport preflight and hosted workflow
+are implemented but await execution validation.
