@@ -527,3 +527,56 @@ binary payloads, digest, size bounds, context checks and byte-identical
 local history before/after private operations. Go regressions additionally
 cover every frame split, malformed data, all 256 byte values in the decoder,
 busy sessions, nested contexts and timeout with delayed private bytes.
+
+## Session readiness and transport loss (Phase 5A)
+
+Create a guarded session, then wait for its unique prompt and bind it:
+
+    shelli create dev-user --guarded --expect-host HOST --expect-user USER \
+      --cmd 'tsh ssh --no-relogin --request-mode=off -tt TARGET @SHELLI_BASH@' \
+      --ready-timeout 120
+    shelli context dev-user --wait-ready --bind --timeout 90 --json
+
+Run tsh login in your own terminal before connecting when necessary.
+No password, OTP, or automatic authentication response is sent by Shelli.
+The daemon's initial prompt deadline defaults to 120 seconds, configurable
+from 1 to 900 seconds with --ready-timeout. It stops counting when the
+exact initial prompt has been observed. If the deadline passes before the
+prompt is observed, the session is quarantined; a late prompt cannot reopen
+it. Explicit stop/kill and recreate after resolving authentication. The
+deadline does not automatically terminate the launcher or revoke credentials.
+
+context --json retains the existing state values and adds readiness,
+readiness_hint, ready_deadline (while initial deadline is pending),
+stop_reason and launcher_exit_code (only when actually observed).
+Readiness values include starting, authentication_pending,
+connection_pending, prompt_ready (unbound), verified, prompt_pending,
+executing, expired, timed_out, uncertain and closed. Transition states
+retain their existing meanings. Auth/connection hints are heuristic
+classification of bounded recent startup output, not proof of an MFA
+challenge, rejected credentials or server availability; the actual text
+is not included in structured readiness metadata or audit events.
+
+context --wait-ready (without --bind) observes prompt readiness; it does
+not verify a new context or send commands. Add --bind for a single
+instance-pinned identity probe after the exact prompt appears. A name
+reused by another session during the wait cannot silently bind the
+replacement. A failed bind is never automatically replayed. The observer
+timeout defaults to 90 seconds (1–900); it is separate from the daemon
+startup deadline. Ctrl+C stops the polling observer; a bind already sent
+to the daemon may still finish. Socket RPC timeouts may extend the nominal
+observer budget. Existing explicit context --bind remains supported.
+
+PTY closure is published before waiting for the local launcher to exit.
+Managed operations refuse further execution on that transport; active
+tasks without a verified completion frame remain outcome unknown. The
+local launcher exit code, if observed, is separately retained in stopped
+metadata, never used as a remote task exit code. A connection that is
+silently stalled but has not closed is not necessarily detectable;
+operation deadlines still apply. No automatic reconnect, session replay,
+or proof of remote process termination is provided. Existing stopped
+history remains available.
+
+Validation: synthetic auth delay, launcher failure, startup timeout and
+late prompt, instance mismatch and active-task loss in Go tests; pinned
+wait-and-bind in local and Teleport integration. Full regression pending.
