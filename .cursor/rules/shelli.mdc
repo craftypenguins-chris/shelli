@@ -80,3 +80,8 @@ not a remote filesystem API. Do not emulate private transfers with ordinary
 exec/send, which can retain payloads in terminal history. On machine_uncertain
 close/recreate the session; local history suppression remains latched to
 prevent delayed payload leakage. External recording policies still apply.
+
+For guarded startup, prefer context SESSION --wait-ready --bind --timeout 90.
+Inspect readiness and stop_reason in context --json. Authentication hints
+are advisory; authenticate externally. Startup timeout or lost transport
+requires explicit review/recreation; never replay uncertain operations.
