@@ -74,6 +74,7 @@ func (s *Server) observeManagedOutput(h *sessionHandle,data []byte) {
 func (s *Server) refreshManagedLocked(h *sessionHandle,now time.Time) {
 	m:=h.managed
 	if m==nil || h.state!=StateRunning { return }
+	s.refreshReadinessLocked(h,now)
 	if !h.agentBusy && !h.agentPoisoned && childEnded(m) {
 		h.agentPoisoned=true
 		m.uncertainReason="child_exited"
