@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/hex"
 	"fmt"
-	"os"
 	"time"
 )
 
@@ -21,18 +20,9 @@ func interactiveTaskCommand(id,input string) string {
 // A follows successful same-frame guard verification. B precedes it and
 // must never authorize task control.
 func taskShellFrame(id,input string,guard ShellGuard,interactive bool) string {
-	if interactive { input=interactiveTaskCommand(id,input) }
+	if interactive { input="builtin shopt -s interactive_comments; "+interactiveTaskCommand(id,input) }
 	input=fmt.Sprintf("builtin printf '\\036%s:A\\037'; ",id)+input
 	return guardedShellFrame(id,input,guard)
-}
-
-func writeTaskControl(f *os.File,input string) error {
-	if err:=f.SetWriteDeadline(time.Now().Add(500*time.Millisecond)); err!=nil { return err }
-	defer f.SetWriteDeadline(time.Time{})
-	n,err:=f.WriteString(input)
-	if err!=nil { return err }
-	if n!=len(input) { return fmt.Errorf("short task control write") }
-	return nil
 }
 
 func (s *Server) handleTaskControl(req Request) Response {
