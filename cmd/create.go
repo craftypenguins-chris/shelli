@@ -17,6 +17,7 @@ var createCmd = &cobra.Command{
 
 var (
 	createGuarded bool
+	createReadyTimeout int
 	createExpectHost string
 	createExpectUser string
 	createCmdFlag         string
@@ -30,6 +31,7 @@ var (
 )
 
 func init() {
+	createCmd.Flags().IntVar(&createReadyTimeout,"ready-timeout",0,"Initial guarded prompt deadline, seconds (default 120; range 1–900)")
 	createCmd.Flags().BoolVar(&createGuarded, "guarded", false, "Create an unbound managed Bash session")
 	createCmd.Flags().StringVar(&createExpectHost, "expect-host", "", "Exact initial remote hostname (guarded)")
 	createCmd.Flags().StringVar(&createExpectUser, "expect-user", "", "Exact initial remote username (guarded)")
@@ -45,6 +47,7 @@ func init() {
 
 func runCreate(cmd *cobra.Command, args []string) error {
 	name := args[0]
+	if cmd.Flags().Changed("ready-timeout") && (!createGuarded || createReadyTimeout<1 || createReadyTimeout>900) { return fmt.Errorf("--ready-timeout requires --guarded and 1–900 seconds") }
 
 	client := daemon.NewClient()
 	if err := client.EnsureDaemon(); err != nil {
@@ -53,6 +56,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
 	data, err := client.Create(name, daemon.CreateOptions{
 		Guarded: createGuarded,
+		ReadyTimeout: createReadyTimeout,
 		ExpectHost: createExpectHost,
 		ExpectUser: createExpectUser,
 		Command:     createCmdFlag,
@@ -76,7 +80,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Printf("Created session %q (pid: %.0f, cmd: %s)\n",
 			data["name"], data["pid"], data["command"])
-		if createGuarded { fmt.Printf("After authentication, run: shelli context %s --bind\n", name) }
+		if createGuarded { fmt.Printf("After external authentication, run: shelli context %s --wait-ready --bind\n", name) }
 	}
 
 	return nil
