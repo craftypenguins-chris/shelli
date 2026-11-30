@@ -74,3 +74,9 @@ Only reuse a controlled session after context_verified and a ready context;
 unknown means quarantine. For text use an explicitly interactive task with
 shelli_read and the current input_sequence; never send passwords or MFA
 responses. Ctrl+C in a follower only detaches the observer.
+
+The experimental machine probe validates private binary framing only; it is
+not a remote filesystem API. Do not emulate private transfers with ordinary
+exec/send, which can retain payloads in terminal history. On machine_uncertain
+close/recreate the session; local history suppression remains latched to
+prevent delayed payload leakage. External recording policies still apply.
