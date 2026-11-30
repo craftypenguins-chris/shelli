@@ -75,6 +75,8 @@ if ((sudo_mode)); then
   actual_uid=$("$bin" exec "$name" --shell --strip-ansi 'id -u') || fail "root identity command failed"
   [[ $actual_uid == 0 ]] || fail "expected root UID 0, got $(printf '%q' "$actual_uid")"
   echo "PASS: root identity verified (MFA occurrence is not inferred)"
+  source "$root/tests/task-control.bash"
+  check_task_control "$name"
 fi
 parent=$("$bin" context "$name")
 if [[ -n $container ]]; then
@@ -84,6 +86,8 @@ if [[ -n $container ]]; then
   actual_host=$("$bin" exec "$name" --shell --strip-ansi hostname) || fail "container hostname command failed"
   [[ -n $expected && $actual_host == "$expected" ]] || fail "expected container hostname $(printf '%q' "$expected"), got $(printf '%q' "$actual_host")"
   "$bin" context "$name" --tree
+  source "$root/tests/task-control.bash"
+  check_task_control "$name"
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
   echo "PASS: Docker entry and exact parent restoration"
