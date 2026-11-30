@@ -67,7 +67,7 @@ func (t *taskRecord) snapshot() TaskStatus {
 		status.OutputStart=t.capture.outputStart()
 		status.OutputEnd=t.capture.outputEnd()
 		status.InputSequence=t.capture.inputSequence
-		status.InputReady=status.Interactive && status.State=="running" && t.capture.admitted && !t.capture.done && !t.controlClosed && t.capture.inputSequence>t.inputConsumed
+		status.InputReady=status.Interactive && status.State=="running" && t.capture.admitted && t.capture.inputPending && !t.capture.done && !t.controlClosed && t.capture.inputSequence>t.inputConsumed
 	}
 	return status
 }
