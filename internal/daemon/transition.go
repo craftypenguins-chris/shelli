@@ -76,7 +76,7 @@ type transitionLease struct {
 }
 
 func (l transitionLease) checkLocked() error {
-	if l.s.handles[l.name]!=l.h || l.h.state!=StateRunning || l.h.pty!=l.p {
+	if l.s.handles[l.name]!=l.h || l.h.state!=StateRunning || l.h.transportLost || l.h.pty!=l.p {
 		return fmt.Errorf("session stopped or replaced")
 	}
 	if !time.Now().Before(l.deadline) { return fmt.Errorf("transition deadline exceeded") }
@@ -165,7 +165,7 @@ func (s *Server) handleTransition(req Request) Response {
 	if !leaving && limitErr!=nil { return Response{Error:limitErr.Error()} }
 	s.mu.Lock()
 	h:=s.handles[req.Name]
-	if h==nil || h.state!=StateRunning || h.pty==nil || h.managed==nil || h.managed.token=="" || h.agentBusy || h.agentPoisoned {
+	if h==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || h.managed==nil || h.managed.token=="" || h.agentBusy || h.agentPoisoned {
 		s.mu.Unlock()
 		return Response{Error:"transition requires an idle, bound, healthy guarded session"}
 	}
@@ -223,7 +223,7 @@ func (s *Server) handleTransition(req Request) Response {
 		if err:=l.probe(parent); err!=nil { return fail(err) }
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.handles[req.Name]!=h || h.state!=StateRunning { return fail(fmt.Errorf("session stopped")) }
+		if s.handles[req.Name]!=h || h.state!=StateRunning || h.transportLost { return fail(fmt.Errorf("session stopped")) }
 		m.stack=m.stack[:len(m.stack)-1]
 		m.token,m.prompt=parent.Token,parent.prompt
 		m.generation++
