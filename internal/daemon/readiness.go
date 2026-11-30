@@ -29,7 +29,8 @@ func startupHint(tail string) string {
 func (s *Server) refreshReadinessLocked(h *sessionHandle,now time.Time) {
 	m:=h.managed
 	if m==nil || m.token!="" || h.state!=StateRunning || h.agentBusy || h.agentPoisoned { return }
-	if !m.readyDeadline.IsZero() && !now.Before(m.readyDeadline) && !managedPromptReady(h.terminalTail,m.prompt) {
+	if managedPromptReady(h.terminalTail,m.prompt) { m.readyDeadline=time.Time{}; return }
+	if !m.readyDeadline.IsZero() && !now.Before(m.readyDeadline) {
 		h.agentPoisoned=true
 		m.uncertainReason="startup_readiness_timeout"
 		s.auditLocked(h,"session_readiness","timeout")
