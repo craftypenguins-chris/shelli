@@ -171,6 +171,10 @@ func (h *sessionHandle) registerFrame(id string,limit int) *frameCapture {
 
 func (h *sessionHandle) observeFrames(data []byte) {
 	for _,f:=range h.frames { f.feed(data) }
+	h.observeTerminalTail(data)
+}
+
+func (h *sessionHandle) observeTerminalTail(data []byte) {
 	// Readiness is a suffix property, independent of retained history.
 	const maxTail=512
 	if len(data)>=maxTail { h.terminalTail=string(data[len(data)-maxTail:]); return }
