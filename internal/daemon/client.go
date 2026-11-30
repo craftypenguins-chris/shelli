@@ -433,7 +433,7 @@ func (c *Client) send(req Request) (*Response, error) {
 	defer conn.Close()
 
 	deadline := ClientDeadline
-	if req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
+	if req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
 	conn.SetDeadline(time.Now().Add(deadline))
