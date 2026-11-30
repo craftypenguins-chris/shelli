@@ -241,8 +241,12 @@ class Runner:
                 print("Privileged test: approve fresh sudo/Duo externally if prompted.", flush=True)
                 self.suite("privileged-transitions", "managed-transitions",
                            (*remote_args, "--sudo", "--fresh-auth", "--container", self.args.container))
+                # Retain the original unmanaged transition regression as well.
+                self.suite("privileged-agent-execution", "agent-execution",
+                           (*remote_args, "--sudo", "--container", self.args.container))
             else:
                 self.skip("privileged-transitions", "privileged tier not requested or build unavailable")
+                self.skip("privileged-agent-execution", "privileged tier not requested or build unavailable")
             finished = True
         except KeyboardInterrupt:
             self.interrupted = True
