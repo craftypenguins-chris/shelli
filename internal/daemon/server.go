@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -312,6 +313,7 @@ func (s *Server) shutdown() {
 
 type Request struct {
 	TaskID string `json:"task_id,omitempty"`
+	InputSequence int64 `json:"input_sequence,omitempty"`
 	Offset int64 `json:"offset,omitempty"`
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
 	IdleSeconds int `json:"idle_seconds,omitempty"`
@@ -394,7 +396,9 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleRead(req)
 	case "task-list", "task-status", "task-output":
 		resp = s.handleTask(req)
-	case "task-start", "shell-exec", "shell-exec-guarded":
+	case "task-cancel", "task-input":
+		resp = s.handleTaskControl(req)
+	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded":
 		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
@@ -666,6 +670,8 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 }
 
 func isTimeout(err error) bool {
+	// A bounded control write may briefly put the PTY in nonblocking mode.
+	if errors.Is(err,syscall.EAGAIN) { return true }
 	if netErr, ok := err.(interface{ Timeout() bool }); ok {
 		return netErr.Timeout()
 	}
