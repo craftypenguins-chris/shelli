@@ -62,6 +62,7 @@ func (c *Client) Ping() bool {
 }
 
 type CreateOptions struct {
+	ReadyTimeout int
 	Guarded bool
 	ExpectHost string
 	ExpectUser string
@@ -80,9 +81,11 @@ func (c *Client) Create(name string, opts CreateOptions) (map[string]interface{}
 	}
 
 	action := "create"
-	if opts.Guarded { action = "create-managed" } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
+	if opts.ReadyTimeout!=0 && (!opts.Guarded || opts.ReadyTimeout<1 || opts.ReadyTimeout>maxReadyTimeout) { return nil,fmt.Errorf("ready timeout requires guarded creation and 1–900 seconds") }
+	if opts.Guarded { action = "create-managed"; if opts.ReadyTimeout!=0 { action="create-managed-readiness" } } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
 	resp, err := c.send(Request{
 		Action:      action,
+		ReadyTimeout: opts.ReadyTimeout,
 		ExpectHost: opts.ExpectHost,
 		ExpectUser: opts.ExpectUser,
 		Name:        name,
@@ -433,7 +436,7 @@ func (c *Client) send(req Request) (*Response, error) {
 	defer conn.Close()
 
 	deadline := ClientDeadline
-	if req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
+	if req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-bind-instance" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
 	conn.SetDeadline(time.Now().Add(deadline))
