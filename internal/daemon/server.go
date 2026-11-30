@@ -49,6 +49,8 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	privateMode bool
+	privateFrame *frameCapture
 	activeTask string
 	frames map[string]*frameCapture
 	terminalTail string
@@ -313,6 +315,7 @@ func (s *Server) shutdown() {
 
 type Request struct {
 	TaskID string `json:"task_id,omitempty"`
+	PayloadSize int `json:"payload_size,omitempty"`
 	InputSequence int64 `json:"input_sequence,omitempty"`
 	Offset int64 `json:"offset,omitempty"`
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
@@ -396,6 +399,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleRead(req)
 	case "task-list", "task-status", "task-output":
 		resp = s.handleTask(req)
+	case "machine-probe":
+		resp = s.handleMachineProbe(req)
 	case "task-cancel", "task-input":
 		resp = s.handleTaskControl(req)
 	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded":
@@ -659,7 +664,16 @@ func (s *Server) captureOutput(name string, h *sessionHandle) {
 				screen.Write(data)
 			} else {
 				s.mu.Lock()
-				if s.handles[name] == h { h.observeFrames(data); s.observeManagedOutput(h,data); if err:=storage.Append(name,data); err!=nil { log.Printf("terminal history append failed: %v",err) } }
+				if s.handles[name] == h {
+					if h.privateMode {
+						h.observePrivate(data)
+						s.observeManagedOutput(h,data)
+					} else {
+						h.observeFrames(data)
+						s.observeManagedOutput(h,data)
+						if err:=storage.Append(name,data); err!=nil { log.Printf("terminal history append failed: %v",err) }
+					}
+				}
 				s.mu.Unlock()
 			}
 		}
