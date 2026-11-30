@@ -77,6 +77,8 @@ if ((sudo_mode)); then
   echo "PASS: root identity verified (MFA occurrence is not inferred)"
   source "$root/tests/task-control.bash"
   check_task_control "$name"
+  source "$root/tests/machine-payload.bash"
+  check_machine_payload "$name"
 fi
 parent=$("$bin" context "$name")
 if [[ -n $container ]]; then
@@ -88,6 +90,8 @@ if [[ -n $container ]]; then
   "$bin" context "$name" --tree
   source "$root/tests/task-control.bash"
   check_task_control "$name"
+  source "$root/tests/machine-payload.bash"
+  check_machine_payload "$name"
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
   echo "PASS: Docker entry and exact parent restoration"
