@@ -376,3 +376,11 @@ for bulk, version token semantics and external-writer race handling, profile
 config format, Cursor mount/provider support. Proposed interfaces and limits
 are design targets, not final contracts. Update this roadmap as evidence
 changes; link detailed design documents rather than duplicating them.
+
+## Cumulative regression gate
+
+Before Phase 4D: added the consolidated runner and branch CI workflow. See
+[TESTING.md](TESTING.md). Phase 4C Go, local and Teleport tests passed on
+2026-11-29; no sudo was requested by those tests. Runner execution validation
+is pending. Every subsequent phase must extend the registered cumulative suite.
+Real privileged release tests remain opt-in; hosted CI runs local/race only.
