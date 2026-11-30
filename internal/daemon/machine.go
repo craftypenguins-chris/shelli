@@ -143,20 +143,22 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	if count>=maxMachineOperations { s.mu.Unlock(); return Response{Error:"machine operation capacity reached"} }
 	instance,generation:=m.instance,m.generation
 	h.agentBusy=true
+	h.privateMode=true
 	p:=h.pty
 	s.mu.Unlock()
 	safe:=false
-	private:=false
+	private:=true
 	defer func(){
 		if recover()!=nil { safe=false; response=Response{Error:"machine operation failed; context uncertain"} }
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		h.privateFrame=nil
 		h.agentBusy=false
-		if safe {
+		if safe && s.handles[h.name]==h && h.state==StateRunning && !childEnded(h.managed) && managedPromptReady(h.terminalTail,active.prompt) {
 			h.privateMode=false
 			s.auditLocked(h,"machine_operation","verified_return")
 		} else {
+			if safe { response=Response{Error:"machine context changed at release; session quarantined"} }
 			h.agentPoisoned=true
 			// Do not allow generic child-exit recovery to reopen a private
 			// stream whose late bytes may still arrive.
@@ -173,8 +175,6 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 		m.instance!=instance || m.generation!=generation || m.token!=active.Token || !managedPromptReady(h.terminalTail,active.prompt) {
 		s.mu.Unlock(); return Response{Error:"machine context changed before dispatch"}
 	}
-	h.privateMode=true
-	private=true
 	touchContexts(m,time.Now())
 	s.auditLocked(h,"machine_operation","started")
 	s.mu.Unlock()
