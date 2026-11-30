@@ -1,0 +1,88 @@
+# Cumulative regression testing
+
+Run from the repository checkout on Linux with Go (see go.mod), Bash,
+Python 3, GNU coreutils and the usual Linux command-line utilities.
+The runner builds its own binary from the checkout, not ./shelli, and
+creates private short-lived local daemon runtimes under /tmp. It does
+not restart the daemon you use for normal work or overwrite your binary.
+
+## Test tiers
+
+    bash tests/run-all.sh
+    bash tests/run-all.sh --race
+    bash tests/run-all.sh --remote --teleport HOST --expect-host FQDN --expect-user USER
+    bash tests/run-all.sh --privileged --teleport HOST --expect-host FQDN --expect-user USER --container NAME
+    bash tests/run-all.sh --full --teleport HOST --expect-host FQDN --expect-user USER --container NAME
+
+Default: uncached Go tests, go vet, build, and every existing local CLI
+integration script. Race adds a separate uncached Go race run. Remote
+adds the four existing remote-capable scripts (ordinary user). Privileged
+implies remote and additionally exercises managed fresh-auth sudo and
+Docker transitions and the original unmanaged transition regression.
+Full combines race, remote and privileged. There may be multiple real
+authentication prompts. Approve only the explicitly authorized test
+requests; the runner never supplies passwords, OTPs, or Duo responses.
+MFA occurrence is not inferred from successful sudo. Remote tests need
+an existing authorized Teleport login and an approved disposable target;
+privileged tests need an existing approved running container. They do not
+install software or alter remote files, but do start disposable shells
+and processes. Use a test environment, not production.
+
+Remote configuration may also be supplied with SHELLI_TEST_TELEPORT,
+SHELLI_TEST_HOST, SHELLI_TEST_USER, SHELLI_TEST_CONTAINER. Configuration
+alone never enables remote testing. No root/sudo is invoked locally by
+the runner. The distinct-local-UID Go test skips as a non-root user, and
+the simulated sudo-denial test skips as root. Run the distinct-UID test
+separately in an authorized disposable Linux environment, not by running
+the entire suite as root on a production system. Real Duo denial and
+timeout remain separately approved manual scenarios.
+
+## Results and isolation
+
+The runner prints per-suite status, duration, log path and final totals.
+Each run creates a private results directory under /tmp by default.
+Use --log-dir DIRECTORY to change the parent; each invocation creates a
+new subdirectory. results.json contains suite-level passed/failed/skipped
+counts, individual exit codes and durations, and Go test-event counts
+(including skipped tests). Go logs retain the original JSON event stream.
+Tests continue after independent failures; CLI cases skip if the build
+fails. Exit 0 means all selected suites passed, exit 1 means a failure,
+exit 2 is invalid configuration, and exit 130 means interrupted. A
+suite-level pass is not proof that every optional Go test executed.
+
+Each CLI case runs in its own private TMPDIR with the temporary binary.
+Scripts with their own nested isolation respect SHELLI_TEST_TMP_ROOT.
+The runner attempts cleanup of only the test-owned daemons, with bounded
+suite deadlines. It preserves the test runtime if cleanup cannot be
+verified. Neither process termination nor local cleanup guarantees
+termination of all remote processes. If a run was interrupted, review
+the logs and any preserved directory. Logs can contain internal host
+names, context identifiers and command output; keep them private.
+Only local, nonprivileged logs are uploaded by the hosted CI workflow.
+
+## Existing coverage
+
+| Script | Coverage |
+| --- | --- |
+| agent-execution.sh | Original deterministic shell execution and explicit guards |
+| daemon-lifecycle.sh | Local daemon start/stop/restart and active-session protection |
+| access-control.sh | Private socket, file permissions and audit logging |
+| managed-context.sh | Managed binding, isolation, guards and quarantine |
+| managed-transitions.sh | Context stacks, sudo/Docker, expiry and recovery |
+| managed-tasks.sh | Detached tasks, output streams, eviction and restart recovery |
+
+All Go test packages run via go test ./...; individual shell scripts remain
+directly runnable. Add new regressions to existing scripts or register new
+scripts in LOCAL/REMOTE in run_all.py. The runner rejects unregistered or
+missing top-level .sh scripts to avoid silently omitting coverage.
+
+## CI
+
+The managed-regression workflow runs the full local suite with race
+detection and uploads the logs/results on feature-branch pushes and PRs
+targeting main. The upstream ci.yml remains unchanged. Hosted CI has no
+Teleport credentials or real MFA. A dedicated SSH/Docker fixture and
+approved release-validation environment remain future work. Formatting
+and broader static-analysis cleanup are separate from this runner.
+
+The runner and workflow are implemented, awaiting execution validation.
