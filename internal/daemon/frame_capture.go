@@ -19,6 +19,8 @@ type frameCapture struct {
 	rolling bool
 	ringStart int
 	started,done,rejected bool
+	taskControl,admitted bool
+	inputSequence int64
 	exitCode int
 }
 
@@ -117,6 +119,16 @@ func (f *frameCapture) feed(data []byte) {
 			marker:=body[:end]
 			if !f.started && bytes.Equal(marker,[]byte("B")) {
 				f.started=true
+				data=body[end+1:]
+				continue
+			}
+			if f.started && f.taskControl && bytes.Equal(marker,[]byte("A")) && !f.admitted {
+				f.admitted=true
+				data=body[end+1:]
+				continue
+			}
+			if f.started && f.taskControl && f.admitted && bytes.Equal(marker,[]byte("I")) {
+				f.inputSequence++
 				data=body[end+1:]
 				continue
 			}
