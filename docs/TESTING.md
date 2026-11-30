@@ -118,3 +118,8 @@ checks; full Phase 4D validation passed (17 suites, 90.0s, 211 Go test
 pass events and one skip per normal/race run). Phase 4E adds private
 binary payload and transcript privacy checks to the same cumulative
 suites; these new checks await validation.
+
+Phase 4E full regression passed (17 suites, 131.5s). Phase 5A adds startup
+readiness, instance-pinned wait/bind, timeout and launcher-loss regression
+coverage. The existing managed-context suite exercises the new CLI locally
+and over Teleport. Phase 5A full validation is pending.
