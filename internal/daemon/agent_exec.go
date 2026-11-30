@@ -100,7 +100,8 @@ func parseShellFrame(raw, id string) (ShellResult, bool) {
 // handleShellExec serializes framed commands on an idle Bash PTY.
 // An ambiguous failure poisons framed execution until the session is recreated.
 func (s *Server) handleShellExec(req Request) Response {
-	detached:=req.Action=="task-start"
+	interactive:=req.Action=="task-start-interactive"
+	detached:=req.Action=="task-start" || interactive
 	limit:=3600
 	if detached { limit=86400 }
 	if req.TimeoutSec < 1 || req.TimeoutSec > limit {
@@ -172,6 +173,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		guard.Context = h.managed.token
 	}
 	wire := guardedShellFrame(id, req.Input, guard)
+	if detached { wire=taskShellFrame(id,req.Input,guard,interactive) }
 	if len(wire) > 3500 {
 		s.mu.Unlock()
 		return Response{Error: "command exceeds safe PTY line length; use a script"}
@@ -185,7 +187,7 @@ func (s *Server) handleShellExec(req Request) Response {
 	var accepted TaskStatus
 	if detached {
 		var err error
-		task,err=s.reserveTaskLocked(h,id,capture,req.TimeoutSec)
+		task,err=s.reserveTaskLocked(h,id,capture,req.TimeoutSec,interactive)
 		if err!=nil { delete(h.frames,id); h.agentBusy=false; s.mu.Unlock(); return Response{Error:err.Error()} }
 		accepted=task.snapshot()
 	}
@@ -257,13 +259,44 @@ func (s *Server) handleShellExec(req Request) Response {
 		same := s.handles[req.Name] == h
 		running := h.state == StateRunning
 		completed = capture.done
-		if completed || !same || !running || !time.Now().Before(deadline) {
+		now:=time.Now()
+		verifyReturn,interrupted,controlFailed,contextLost:=false,false,false,false
+		verifyDeadline:=now.Add(taskCancelGrace)
+		if task!=nil {
+			controlFailed=task.controlFailed
+			contextLost=h.managed==nil || childEnded(h.managed) || h.managed.token!=active.Token
+			if task.status.CancelRequested && task.cancelDeadline.Before(verifyDeadline) { verifyDeadline=task.cancelDeadline }
+			if task.status.CancelRequested && !capture.done && capture.admitted && managedPromptReady(h.terminalTail,active.prompt) { interrupted=true }
+			if task.status.CancelRequested && task.cancelDeadline.Before(deadline) { deadline=task.cancelDeadline }
+			if completed || interrupted || controlFailed || contextLost || !same || !running || !now.Before(deadline) {
+				task.controlClosed=true
+				verifyReturn=(completed || interrupted) && (task.status.CancelRequested || task.inputSent) && !capture.rejected
+				// A missing completion frame must not capture our verification probe.
+				if interrupted { delete(h.frames,id) }
+			}
+		}
+		if completed || interrupted || controlFailed || contextLost || !same || !running || !now.Before(deadline) {
 			result = capture.result()
 		}
 		s.mu.Unlock()
 		if !same {
 			completed=false
 			return Response{Error: "session replaced; remote outcome uncertain", Data: result}
+		}
+		if controlFailed || contextLost {
+			completed=false
+			return Response{Error:"task control or context uncertain; session quarantined",Data:result}
+		}
+		if verifyReturn {
+			if !running || s.verifyTaskReturn(h,p,active,verifyDeadline)!=nil {
+				completed=false
+				return Response{Error:"task return could not be verified; session quarantined",Data:result}
+			}
+			s.mu.Lock()
+			task.status.ContextVerified=true
+			s.auditLocked(h,"task_control","verified_context_return")
+			s.mu.Unlock()
+			if interrupted { completed=true; return Response{Success:true,Data:result} }
 		}
 		if completed {
 			s.mu.Lock()
