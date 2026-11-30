@@ -67,3 +67,10 @@ For changes to Shelli itself, preserve existing regression coverage. Run
 bash tests/run-all.sh (add --race for race detection). Register every new
 integration script in tests/run_all.py. Remote/privileged tiers require
 explicit approval and configured test targets; see docs/TESTING.md.
+
+For controlled tasks, cancel by exact task ID and inspect status until the
+outcome is terminal. A cancellation request does not prove termination.
+Only reuse a controlled session after context_verified and a ready context;
+unknown means quarantine. For text use an explicitly interactive task with
+shelli_read and the current input_sequence; never send passwords or MFA
+responses. Ctrl+C in a follower only detaches the observer.
