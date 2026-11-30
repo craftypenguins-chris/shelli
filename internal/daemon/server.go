@@ -49,6 +49,9 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	transportLost bool
+	stopReason string
+	launcherExitCode *int
 	privateMode bool
 	privateFrame *frameCapture
 	activeTask string
@@ -160,6 +163,7 @@ func (s *Server) recoverSessions() error {
 
 		if meta.State == StateRunning {
 			meta.State = StateStopped
+			meta.StopReason = "daemon_restarted"
 			now := time.Now()
 			meta.StoppedAt = &now
 			s.storage.SaveMeta(name, meta)
@@ -173,6 +177,8 @@ func (s *Server) recoverSessions() error {
 			state:     meta.State,
 			createdAt: meta.CreatedAt,
 			stoppedAt: meta.StoppedAt,
+			stopReason: meta.StopReason,
+			launcherExitCode: meta.LauncherExitCode,
 		}
 	}
 
@@ -298,11 +304,13 @@ func (s *Server) shutdown() {
 				// captureOutput owns cmd.Wait; do not race it here.
 			}
 			h.state = StateStopped
+			h.stopReason="daemon_shutdown"
 			now := time.Now()
 			h.stoppedAt = &now
 			s.storage.UpdateMeta(h.name, func(meta *SessionMeta) {
 				meta.State = StateStopped
 				meta.StoppedAt = &now
+				meta.StopReason=h.stopReason
 			})
 		}
 	}
@@ -315,6 +323,8 @@ func (s *Server) shutdown() {
 
 type Request struct {
 	TaskID string `json:"task_id,omitempty"`
+	ReadyTimeout int `json:"ready_timeout,omitempty"`
+	ExpectedInstance string `json:"expected_instance,omitempty"`
 	PayloadSize int `json:"payload_size,omitempty"`
 	InputSequence int64 `json:"input_sequence,omitempty"`
 	Offset int64 `json:"offset,omitempty"`
@@ -383,9 +393,9 @@ func (s *Server) handleConn(conn net.Conn) {
 
 	var resp Response
 	switch req.Action {
-	case "create", "create-managed":
+	case "create", "create-managed", "create-managed-readiness":
 		resp = s.handleCreate(req)
-	case "context-bind":
+	case "context-bind", "context-bind-instance":
 		resp = s.handleShellExec(req)
 	case "context-recover":
 		resp = s.handleRecover(req)
@@ -487,7 +497,7 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	if h, exists := s.handles[req.Name]; exists {
-		if req.IfNotExists && h.state == StateRunning && h.managed == nil && req.Action != "create-managed" {
+		if req.IfNotExists && h.state == StateRunning && h.managed == nil && req.Action == "create" {
 			return Response{Success: true, Data: map[string]interface{}{
 				"name":    h.name,
 				"pid":     h.pid,
@@ -500,7 +510,9 @@ func (s *Server) handleCreate(req Request) Response {
 
 	command := req.Command
 	var managed *managedContext
-	if req.Action == "create-managed" {
+	if req.Action == "create-managed" || req.Action == "create-managed-readiness" {
+		if req.ReadyTimeout==0 { req.ReadyTimeout=defaultReadyTimeout }
+		if req.ReadyTimeout<1 || req.ReadyTimeout>maxReadyTimeout { return Response{Error:"ready timeout must be 1–900 seconds"} }
 		if req.ExpectHost == "" || req.ExpectUser == "" || req.TUIMode || req.IfNotExists || strings.ContainsAny(req.ExpectHost+req.ExpectUser, "\x00\r\n|") {
 			return Response{Error: "guarded creation requires host/user expectations and forbids --tui and --if-not-exists"}
 		}
@@ -548,6 +560,7 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 
 	now := time.Now()
+	if managed!=nil { managed.readyDeadline=now.Add(time.Duration(req.ReadyTimeout)*time.Second) }
 	meta := &SessionMeta{
 		Name:      req.Name,
 		Command:   command,
@@ -591,7 +604,7 @@ func (s *Server) handleCreate(req Request) Response {
 	s.handles[req.Name] = h
 	s.auditLocked(h,"session_create","success")
 
-	go s.captureOutput(req.Name, h)
+	go s.captureOutput(req.Name, h, h.done, h.pty, cmd, h.screen)
 
 	return Response{Success: true, Data: map[string]interface{}{
 		"name":       h.name,
@@ -604,47 +617,49 @@ func (s *Server) handleCreate(req Request) Response {
 	}}
 }
 
-func (s *Server) captureOutput(name string, h *sessionHandle) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("PANIC in captureOutput[%s]: %v\n%s", name, r, debug.Stack())
+func (s *Server) captureOutput(name string, h *sessionHandle, done <-chan struct{}, p *ptyHandle, cmd *exec.Cmd, screen *vterm.Screen) {
+	storage:=s.storage
+	f:=p.File()
+	defer func(){
+		if r:=recover(); r!=nil { log.Printf("PANIC in captureOutput[%s]",name) }
+		// Publish loss before Wait: a launcher can close its terminal and
+		// remain alive. No operation may treat that PTY as healthy.
+		s.mu.Lock()
+		if s.handles[name]==h && h.state==StateRunning {
+			h.transportLost=true
+			h.stopReason="terminal_closed"
+			if h.managed!=nil {
+				h.agentPoisoned=true
+				h.managed.uncertainReason="transport_lost"
+			}
+			s.auditLocked(h,"session_transport","closed")
 		}
-	}()
-
-	s.mu.Lock()
-	done := h.done
-	p := h.pty
-	cmd := h.cmd
-	screen := h.screen
-	storage := s.storage
-	s.mu.Unlock()
-
-	if p == nil {
-		return
-	}
-
-	f := p.File()
-
-	defer func() {
-		cmd.Wait()
+		s.mu.Unlock()
 		p.Close()
-
+		_ = cmd.Wait()
+		var code *int
+		if cmd.ProcessState!=nil && cmd.ProcessState.ExitCode()>=0 { v:=cmd.ProcessState.ExitCode(); code=&v }
 		s.mu.Lock()
 		defer s.mu.Unlock()
-
-		if s.handles[name] != h { return }
-		h.pty = nil
-		h.cmd = nil
-		h.done = nil
-		// screen stays alive for post-stop reads
-
-		h.state = StateStopped
-		now := time.Now()
-		h.stoppedAt = &now
-
-		s.storage.UpdateMeta(name, func(meta *SessionMeta) {
-			meta.State = StateStopped
-			meta.StoppedAt = &now
+		if s.handles[name]!=h { return }
+		h.pty=nil
+		h.cmd=nil
+		h.done=nil
+		h.launcherExitCode=code
+		if h.state!=StateStopped {
+			h.state=StateStopped
+			now:=time.Now()
+			h.stoppedAt=&now
+			h.stopReason="launcher_exited"
+			if h.managed!=nil && h.managed.token=="" && startupHint(h.terminalTail)!="" {
+				h.stopReason="startup_connection_or_authentication_ended"
+			}
+		}
+		s.storage.UpdateMeta(name,func(meta *SessionMeta){
+			meta.State=StateStopped
+			meta.StoppedAt=h.stoppedAt
+			meta.StopReason=h.stopReason
+			meta.LauncherExitCode=code
 		})
 	}()
 
@@ -1057,12 +1072,14 @@ func (s *Server) handleStop(req Request) Response {
 	// screen stays alive for post-stop reads (emulator retains last screen state)
 
 	h.state = StateStopped
+	h.stopReason="operator_stopped"
 	now := time.Now()
 	h.stoppedAt = &now
 
 	s.storage.UpdateMeta(req.Name, func(meta *SessionMeta) {
 		meta.State = StateStopped
 		meta.StoppedAt = &now
+		meta.StopReason=h.stopReason
 	})
 
 	return Response{Success: true}
