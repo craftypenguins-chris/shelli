@@ -320,6 +320,8 @@ func (s *Server) handleShellExec(req Request) Response {
 				s.auditLocked(h,"context_bind","verified")
 				status := managedStatus(h)
 				status.State = "ready"
+				status.Readiness="prompt_pending"
+				if managedPromptReady(h.terminalTail,h.managed.prompt) { status.Readiness="verified" }
 				s.mu.Unlock()
 				return Response{Success:true, Data:status}
 			}
