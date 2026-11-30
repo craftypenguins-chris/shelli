@@ -204,7 +204,7 @@ Detach returns ID immediately after task accepted; wait/follow client exit
 does not terminate task. Retain result until documented TTL or cleanup.
 Task history may persist but live tasks do not survive daemon restart;
 recover interrupted records as outcome unknown, not automatically replayed.
-4C. Initial implementation committed, validation pending: per-task follow and
+4C. Validated locally and over Teleport: per-task follow and
 combined exec --follow, independent absolute offsets, bounded 8 MiB rolling
 capture with explicit observer loss, printable UTF-8/control escaping, and
 detached deadlines up to 24h. Polling observers never pin output or block PTY
@@ -215,14 +215,16 @@ configurable deadlines beyond one hour, explicit no-deadline option with
 policy limits if appropriate. Keep command completion/status independent of
 reader connection; support long-lived journalctl -f/tail -f in dedicated
 sessions. Ctrl+C while following only detaches observer by default.
-4D. Controlled input and cancel scoped to active task/generation; signal via
+4D. Validated by full 17-suite regression on 2026-11-29 (90.0s; 211 Go pass events plus one optional skip in each normal/race run). Controlled input and cancel scoped to active task/generation; signal via
 PTY only if target still owns lease. Ctrl+C is a request, not proof of remote
 termination (command can trap/ignore it). Verify completion frame and same
 idle context before reuse; if timeout, disconnect or ambiguous cancellation,
 quarantine. Do not blindly send to parent shell after a nested context exits.
 Explicit interactive mode for approved prompts; no sensitive logging or
 automatic MFA. Do not add unsupervised stdin to ordinary framed mode.
-4E. Shared protocol for filesystem payloads: bounded ASCII/base64 framing,
+4E. Initial receive-only implementation committed; validation pending: synthetic
+machine probe, bounded private routing with strict length/digest validation,
+verified lease and quarantine on uncertain framing. Shared protocol for filesystem payloads: bounded ASCII/base64 framing,
 no echoed transfer payload or file contents in normal history, strict parsing,
 context checks per operation and lease across multi-step requests. External
 Teleport session recording remains in force. See filesystem M0.
@@ -397,3 +399,7 @@ adds guarded task interrupt and cooperative input, post-control verification,
 quarantine on uncertain return, and cumulative normal/privileged regressions.
 Phase 4D validation pending; generic raw interactive input, process-tree kill
 and safe legacy terminal display are not implemented.
+
+Phase 4E implements the private receive primitive and a synthetic diagnostic
+probe, not remote filesystem APIs. Outbound file payload transport, multi-round
+filesystem transactions, and comprehensive terminal sanitization remain pending.
