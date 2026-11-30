@@ -51,6 +51,10 @@ def options():
     for command in ("go", "bash", "timeout", "realpath"):
         if not shutil.which(command):
             p.error("missing dependency: " + command)
+    registered = {name + ".sh" for name in LOCAL} | {"run-all.sh"}
+    actual = {path.name for path in TESTS.glob("*.sh")}
+    if actual != registered:
+        p.error(f"test inventory mismatch: unregistered={sorted(actual - registered)}, missing={sorted(registered - actual)}; update runner manifest")
     return args
 
 
@@ -87,7 +91,7 @@ class Runner:
         self.env["TMPDIR"] = str(self.temp)
         self.env["LC_ALL"] = "C"
         print("Private test logs:", self.logs, flush=True)
-        self.save()
+        self.write_report()
 
     def save(self):
         counts = collections.Counter(item["status"] for item in self.results)
@@ -204,6 +208,7 @@ class Runner:
                  seconds=600 if self.args.remote else 300, cli=True)
 
     def execute(self):
+        finished = False
         try:
             self.run("go-test", ["go", "test", "-count=1", "-json", "./..."], seconds=900)
             if not self.interrupted:
@@ -238,8 +243,12 @@ class Runner:
                            (*remote_args, "--sudo", "--fresh-auth", "--container", self.args.container))
             else:
                 self.skip("privileged-transitions", "privileged tier not requested or build unavailable")
+            finished = True
+        except KeyboardInterrupt:
+            self.interrupted = True
+            self.preserve_runtime = True
         finally:
-            self.write_report(complete=not self.interrupted)
+            self.write_report(complete=finished and not self.interrupted)
             if not self.preserve_runtime:
                 shutil.rmtree(self.temp)
             else:
