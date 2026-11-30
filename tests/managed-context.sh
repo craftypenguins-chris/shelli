@@ -47,6 +47,14 @@ create() {
   expect_fail "$bin" exec "$name" 'printf MUST_NOT_RUN'
   expect_fail "$bin" clear "$name"
   echo "Waiting for guarded Bash; approve authentication if prompted..."
+  if [[ $name == "$b" ]]; then
+    local out
+    out=$("$bin" context "$name" --wait-ready --bind --timeout 90 --json) || fail "wait-and-bind failed: $out"
+    [[ $out == *'"state": "ready"'* && $out == *'"instance_id":'* ]] || fail "wait-and-bind did not verify context"
+    "$bin" context "$name" --wait-ready --timeout 10 >/dev/null
+    echo "PASS: $name bound using pinned readiness wait"
+    return
+  fi
   local out deadline=$((SECONDS+90))
   while ((SECONDS < deadline)); do
     if out=$("$bin" context "$name" --bind --json 2>&1); then
