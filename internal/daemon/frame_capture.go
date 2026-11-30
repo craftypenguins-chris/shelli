@@ -21,6 +21,7 @@ type frameCapture struct {
 	started,done,rejected bool
 	taskControl,admitted bool
 	inputSequence int64
+	inputPending bool
 	exitCode int
 }
 
@@ -129,6 +130,12 @@ func (f *frameCapture) feed(data []byte) {
 			}
 			if f.started && f.taskControl && f.admitted && bytes.Equal(marker,[]byte("I")) {
 				f.inputSequence++
+				f.inputPending=true
+				data=body[end+1:]
+				continue
+			}
+			if f.started && f.taskControl && f.admitted && bytes.Equal(marker,[]byte("J")) {
+				f.inputPending=false
 				data=body[end+1:]
 				continue
 			}
