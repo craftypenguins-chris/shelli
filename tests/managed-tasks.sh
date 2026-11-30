@@ -27,7 +27,7 @@ while (($#)); do
 done
 [[ -z $target || $target =~ ^[a-zA-Z0-9_.-]+$ ]] || fail "invalid Teleport target"
 opts=(--guarded --expect-host "$host" --expect-user "$user")
-if [[ -n $target ]]; then opts+=(--cmd "tsh ssh -tt $target @SHELLI_BASH@"); fi
+if [[ -n $target ]]; then opts+=(--cmd "tsh ssh --no-relogin --request-mode=off -tt $target @SHELLI_BASH@"); fi
 "$bin" daemon start
 for name in task-a task-b; do
   "$bin" create "$name" "${opts[@]}"
