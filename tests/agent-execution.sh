@@ -42,7 +42,7 @@ if [[ $transport == local ]]; then
 else
   [[ $target =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && -n $expected_host && -n $expected_user ]] || fail "Specify a valid target and explicit expected host/user"
   command -v tsh >/dev/null || fail "tsh not found"
-  launch="tsh ssh -tt $target bash --noprofile --norc -i"
+  launch="tsh ssh --no-relogin --request-mode=off -tt $target bash --noprofile --norc -i"
 fi
 [[ -z $container || $container =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail "Invalid container name"
 if ((sudo_test)); then [[ $expected_user != root ]] || fail "sudo test requires a non-root initial user"; fi
