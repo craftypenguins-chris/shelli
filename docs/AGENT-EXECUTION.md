@@ -422,3 +422,57 @@ The existing managed-tasks.sh suite now checks two concurrent followers,
 observer interrupt without cancellation, combined execution exit status,
 24h deadline acceptance and local >8 MiB rolling capture. Unit tests check
 ring wrap, offset gaps and safe rendering across arbitrary byte splits.
+
+## Controlled task input and interruption (Phase 4D, experimental)
+
+    shelli task cancel TASK_ID --json
+    shelli task wait TASK_ID
+    shelli task input TASK_ID --ctrl-c
+
+Cancellation sends one Ctrl+C to the task's PTY, only after the same-frame
+context guard has succeeded. It is a request, not proof that a process or
+its descendants have terminated. The daemon retains the lease, closes
+further control requests, and checks the exact original prompt and context
+token before allowing reuse. The verification grace is up to 10 seconds
+(and the existing command timeout still applies). If the original frame
+completes with a valid remote exit code, status is completed with that code
+and cancel_requested=true. If the frame was abandoned but the same shell
+is verified, state is interrupted, context_verified=true, with no invented
+exit code. task wait reports an error for an interrupted task without a
+verified exit code. An ignored interrupt, uncertain write or failed
+verification quarantines the session and records unknown. No automatic
+replay, SIGKILL escalation or process-tree termination is attempted.
+Ctrl+C in an output follower continues to detach that observer only.
+
+Text input is deliberately cooperative, not raw input to arbitrary programs.
+Explicitly opt in and use the supplied Bash helper in the task:
+
+    id=$(shelli exec dev-user --shell --detach --interactive 'shelli_read && printf "%s" "$REPLY"')
+    shelli task status "$id" --json
+    shelli task input "$id" 'example answer' --sequence 1
+    shelli task wait "$id"
+
+Wait for input_ready=true, then use the exact input_sequence value shown.
+Each request accepts one reply. The helper sets REPLY, with no eval of
+the supplied text. It must be called directly in the interactive task
+subshell, not from pipelines or command substitution. The interactive task
+runs in a subshell, so shell variables, cwd and functions changed by it
+do not persist in the parent. The parent enables Bash interactive_comments
+for inert late replies. The protocol encodes printable ASCII (0–512 bytes)
+in a comment-prefixed, task- and sequence-specific hex line. Newline is
+provided automatically. No arbitrary control bytes, passwords or MFA
+responses are supported; the terminal transcript may contain input,
+and encoding is not encryption. Do not use this for authentication or
+untrusted programs that change terminal/shell semantics. A remote command
+can exit between observation and delivery; this cooperation protocol is
+not a security boundary. The daemon checks the active task, session
+instance, generation and pending request, and verifies shell return before
+releasing a controlled task. Expired privileges deny new text input;
+cancellation remains available for an admitted task.
+
+The normal and remote managed-tasks suite tests both controls; the
+privileged managed-transitions suite additionally tests each in sudo and
+Docker contexts. The full runner includes these automatically. Go tests
+cover stale/invalid input, ignored interrupts and quarantine. Rebuild and
+restart the normal daemon only when it is safe; the test runner builds and
+uses its own isolated binary.
