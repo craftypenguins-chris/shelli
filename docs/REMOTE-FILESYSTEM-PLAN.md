@@ -2,7 +2,7 @@
 
 Project-wide sequencing and status: [Master development roadmap](DEVELOPMENT-ROADMAP.md).
 
-Status: proposed, not implemented. Linux/Bash first. This document is a design
+Status: filesystem operations proposed, not implemented; Phase 4E initial receive primitive implemented, awaiting validation. Linux/Bash first. This document is a design
 baseline for the feature/agent-execution branch, not a description of shipped APIs.
 
 ## Objective and non-goals
@@ -81,6 +81,13 @@ asking the daemon to open arbitrary local files.
   the same PTY is occupied; separate guarded sessions can operate concurrently.
 - Unit and integration tests for identity mismatch, stale generation,
   unexpected shell exit, timeout, cross-session isolation and raw bypass.
+
+Phase 4E now introduces a guarded, bounded receive primitive with a synthetic
+machine probe. The entire private exchange, including echo, is excluded from
+Shelli terminal history; uncertain completion keeps suppression latched until
+session destruction. The receive primitive uses canonical base64, exact byte
+length and SHA-256, with a 64 KiB limit. Upload transport and multi-step
+filesystem leases remain to be implemented before filesystem writes.
 
 Exit gate: all existing tests plus managed-session and protocol tests pass.
 No filesystem writes until this gate and M1 are validated.
