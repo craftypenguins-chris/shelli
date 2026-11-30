@@ -13,7 +13,7 @@ const taskCancelGrace = 10*time.Second
 // The helper runs in a subshell, leaving persistent shell functions and
 // variables alone. This is not a sandbox against arbitrary shell code.
 func interactiveTaskCommand(id,input string) string {
-	helper:=fmt.Sprintf(" _shelli_seq=0; shelli_read() { local _line _hex _pair _byte; REPLY=; ((_shelli_seq+=1)); builtin printf '\\036%s:I\\037'; IFS= builtin read -r _line || return; [[ $_line == \"#shelli-%s:$_shelli_seq:\"* ]] || return 2; _hex=${_line#*:*:}; [[ $_hex =~ ^([0-9a-f]{2})*$ ]] || return 2; while [[ -n $_hex ]]; do _pair=${_hex:0:2}; _hex=${_hex:2}; builtin printf -v _byte '%%b' \"\\\\x$_pair\"; REPLY+=$_byte; done; }; ",id,id)
+	helper:=fmt.Sprintf(" _shelli_seq=0; shelli_read() { local _line _hex _pair _byte; REPLY=; ((_shelli_seq+=1)); builtin printf '\\036%s:I\\037'; if IFS= builtin read -r _line; then builtin printf '\\036%s:J\\037'; else builtin printf '\\036%s:J\\037'; return 1; fi; [[ $_line == \"#shelli-%s:$_shelli_seq:\"* ]] || return 2; _hex=${_line#*:*:}; [[ $_hex =~ ^([0-9a-f]{2})*$ ]] || return 2; while [[ -n $_hex ]]; do _pair=${_hex:0:2}; _hex=${_hex:2}; builtin printf -v _byte '%%b' \"\\\\x$_pair\"; REPLY+=$_byte; done; }; ",id,id,id,id)
 	return "( "+helper+input+"\n)"
 }
 
@@ -45,7 +45,7 @@ func (s *Server) handleTaskControl(req Request) Response {
 	} else {
 		s.refreshManagedLocked(h,time.Now())
 		if h.managed.expiryReason!="" { return Response{Error:"privilege expired; new task input denied"} }
-		if !t.status.Interactive || t.capture.inputSequence==0 || t.capture.inputSequence<=t.inputConsumed ||
+		if !t.status.Interactive || !t.capture.inputPending || t.capture.inputSequence==0 || t.capture.inputSequence<=t.inputConsumed ||
 			req.InputSequence!=t.capture.inputSequence {
 			return Response{Error:"no matching pending cooperative input request; inspect task status"}
 		}
