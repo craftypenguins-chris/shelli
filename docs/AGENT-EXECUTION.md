@@ -476,3 +476,54 @@ Docker contexts. The full runner includes these automatically. Go tests
 cover stale/invalid input, ignored interrupts and quarantine. Rebuild and
 restart the normal daemon only when it is safe; the test runner builds and
 uses its own isolated binary.
+
+## Private machine payload protocol (Phase 4E, experimental)
+
+    shelli machine probe dev-user
+    shelli machine probe dev-user --size 65536 --json
+    shelli machine probe dev-user --size 256 --raw > fixture.bin
+
+The diagnostic command generates a known synthetic binary payload inside
+the current bound guarded Linux/Bash context. No arbitrary shell producer,
+file path, upload or file-write API is exposed. The default size is 65536
+bytes (range 0–65536); the operation deadline defaults to 30 seconds
+(range 1–30). The remote environment needs Bash and compatible GNU
+head, base64, wc and sha256sum. The daemon verifies same-frame context,
+holds the exclusive lease across the exchange and a second context
+probe, and returns the original instance ID and generation. No task
+record is created. Busy, expired, unbound and uncertain contexts reject
+operations. Up to 16 private operations may run across different sessions.
+
+The wire format is the existing nonce-bound begin/end frame with an
+inner RS + nonce + :P:decimal_length:sha256 + US header, canonical base64
+body, and RS + nonce + :Q + US trailer. The frame parser handles arbitrary
+PTY read boundaries, and the decoder accepts only a complete successful
+frame, exact length, canonical encoding and matching SHA-256. The CLI
+independently verifies digest, count and expected fixture. This is
+integrity checking, not cryptographic authentication of an untrusted host.
+
+The daemon intercepts the entire private exchange before terminal storage,
+ordinary frame captures and task output. Echo, diagnostics, machine payload
+and the post-operation probe are deliberately omitted from local history.
+No payload is included in task metadata or security audit records. Bounded
+private frame and terminal-tail memory is still used; no secure memory
+erasure is promised. On uncertain completion or malformed payload, the
+session is quarantined and further PTY history remains suppressed until
+session destruction, including late-arriving bytes. A verified nonzero
+producer exit returns an error without exposing its diagnostics. Normal
+successful operations resume ordinary terminal capture after verified
+prompt/context return.
+
+The payload is received through the existing PTY; external SSH/Teleport
+recordings and authorized monitoring still apply. This is not encryption,
+a confidentiality boundary against the daemon UID, or a way to evade
+recording policy. The initial receive-only implementation does not accept
+file paths or outbound payload bytes. Multi-round filesystem transactions,
+safe upload/write transport, capability negotiation and safe legacy
+terminal rendering remain future work.
+
+The default, remote and privileged cumulative suites now verify synthetic
+binary payloads, digest, size bounds, context checks and byte-identical
+local history before/after private operations. Go regressions additionally
+cover every frame split, malformed data, all 256 byte values in the decoder,
+busy sessions, nested contexts and timeout with delayed private bytes.
