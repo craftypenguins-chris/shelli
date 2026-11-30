@@ -39,7 +39,7 @@ expect_fail() {
 create() {
   local name=$1
   local -a opts=(--guarded --expect-host "$host" --expect-user "$user")
-  if [[ -n $target ]]; then opts+=(--cmd "tsh ssh -tt $target @SHELLI_BASH@"); fi
+  if [[ -n $target ]]; then opts+=(--cmd "tsh ssh --no-relogin --request-mode=off -tt $target @SHELLI_BASH@"); fi
   "$bin" create "$name" "${opts[@]}"
   created+=("$name")
   expect_fail "$bin" exec "$name" --shell 'printf MUST_NOT_RUN'
