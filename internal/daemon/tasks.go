@@ -39,24 +39,35 @@ type TaskStatus struct {
 	DroppedBytes int64 `json:"dropped_bytes"`
 	OutputAvailable bool `json:"output_available"`
 	PersistenceFailed bool `json:"persistence_failed,omitempty"`
+	Interactive bool `json:"interactive,omitempty"`
+	InputReady bool `json:"input_ready,omitempty"`
+	InputSequence int64 `json:"input_sequence,omitempty"`
+	CancelRequested bool `json:"cancel_requested,omitempty"`
+	ContextVerified bool `json:"context_verified,omitempty"`
 }
 
 type taskRecord struct {
 	status TaskStatus
 	capture *frameCapture
 	done chan struct{}
+	inputConsumed int64
+	inputSent,controlClosed,controlFailed bool
+	cancelDeadline time.Time
 }
 
 func taskActive(state string) bool { return state=="starting" || state=="running" }
 
 func (t *taskRecord) snapshot() TaskStatus {
 	status:=t.status
+	status.InputReady=false
 	if t.capture!=nil {
 		status.OutputAvailable=true
 		status.OutputBytes=int64(len(t.capture.output))
 		status.DroppedBytes=t.capture.dropped
 		status.OutputStart=t.capture.outputStart()
 		status.OutputEnd=t.capture.outputEnd()
+		status.InputSequence=t.capture.inputSequence
+		status.InputReady=status.Interactive && status.State=="running" && t.capture.admitted && !t.capture.done && !t.controlClosed && t.capture.inputSequence>t.inputConsumed
 	}
 	return status
 }
@@ -102,10 +113,11 @@ func (s *Server) loadTasksLocked() error {
 		if err=json.Unmarshal(data,&status); err!=nil { return err }
 		if status.ID!=id { return fmt.Errorf("task metadata ID mismatch") }
 		switch status.State {
-		case "starting","running","completed","rejected","unknown","failed":
+		case "starting","running","completed","rejected","unknown","failed","interrupted":
 		default: return fmt.Errorf("invalid task state %s",status.State)
 		}
 		status.OutputAvailable=false
+		status.InputReady=false
 		// Older records used first-N retention and had no absolute offsets.
 		if status.OutputEnd==0 && status.OutputBytes>0 { status.OutputEnd=status.OutputBytes }
 		t:=&taskRecord{status:status,done:make(chan struct{})}
@@ -134,14 +146,15 @@ func (s *Server) pruneTasksLocked(now time.Time,limit int) {
 	}
 }
 
-func (s *Server) reserveTaskLocked(h *sessionHandle,id string,capture *frameCapture,timeout int) (*taskRecord,error) {
+func (s *Server) reserveTaskLocked(h *sessionHandle,id string,capture *frameCapture,timeout int,interactive bool) (*taskRecord,error) {
 	s.pruneTasksLocked(time.Now(),maxTaskRecords-1)
 	if len(s.tasks)>=maxTaskRecords { return nil,fmt.Errorf("task capacity reached; wait for active tasks") }
 	capture.rolling=true
+	capture.taskControl=true
 	m:=h.managed
 	current:=m.stack[len(m.stack)-1]
 	t:=&taskRecord{status:TaskStatus{ID:id,Session:h.name,InstanceID:m.instance,ContextGeneration:m.generation,
-		Hostname:current.Hostname,User:current.User,State:"starting",AcceptedAt:time.Now(),TimeoutSec:timeout,OutputAvailable:true},capture:capture,done:make(chan struct{})}
+		Hostname:current.Hostname,User:current.User,State:"starting",AcceptedAt:time.Now(),TimeoutSec:timeout,OutputAvailable:true,Interactive:interactive},capture:capture,done:make(chan struct{})}
 	// A durable accepted record must exist before any remote command is sent.
 	if err:=s.saveTaskLocked(t); err!=nil { return nil,fmt.Errorf("persist task acceptance: %w",err) }
 	s.tasks[id]=t
@@ -162,9 +175,12 @@ func (s *Server) finishTaskLocked(h *sessionHandle,t *taskRecord,resp Response,a
 		t.status.GuardRejected=result.GuardRejected
 		t.status.State="completed"
 		if result.GuardRejected { t.status.State="rejected" }
+	} else if resp.Success && t.status.CancelRequested && t.status.ContextVerified {
+		t.status.State="interrupted"
 	} else if !admitted {
 		t.status.State="rejected"
 	}
+	t.controlClosed=true
 	t.status=t.snapshot()
 	s.persistTaskLocked(t)
 	s.auditLocked(h,"task_finish",t.status.State)
