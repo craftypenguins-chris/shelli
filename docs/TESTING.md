@@ -109,6 +109,9 @@ Teleport credentials or real MFA. A dedicated SSH/Docker fixture and
 approved release-validation environment remain future work. Formatting
 and broader static-analysis cleanup are separate from this runner.
 
-Sequential local runner validation passed (9 suites, 0 failures, 7 opt-in
-suites skipped). The parallel scheduler, Teleport preflight and hosted workflow
-are implemented but await execution validation.
+Sequential local validation passed (9 suites, 0 failures, 7 skipped).
+Full eight-worker validation passed on 2026-11-29 (17 suites, 0 failures,
+0 skipped suites, 88.1s). Individual optional Go tests may still skip.
+Hosted workflow execution remains unverified. Phase 4D extends the existing
+managed-tasks and privileged managed-transitions suites with task-control
+checks; these new checks await validation.
