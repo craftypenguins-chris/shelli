@@ -222,7 +222,7 @@ idle context before reuse; if timeout, disconnect or ambiguous cancellation,
 quarantine. Do not blindly send to parent shell after a nested context exits.
 Explicit interactive mode for approved prompts; no sensitive logging or
 automatic MFA. Do not add unsupervised stdin to ordinary framed mode.
-4E. Initial receive-only implementation committed; validation pending: synthetic
+4E. Initial receive-only implementation validated by 17-suite full regression on 2026-11-29 (131.5s): synthetic
 machine probe, bounded private routing with strict length/digest validation,
 verified lease and quarantine on uncertain framing. Shared protocol for filesystem payloads: bounded ASCII/base64 framing,
 no echoed transfer payload or file contents in normal history, strict parsing,
@@ -403,3 +403,16 @@ and safe legacy terminal display are not implemented.
 Phase 4E implements the private receive primitive and a synthetic diagnostic
 probe, not remote filesystem APIs. Outbound file payload transport, multi-round
 filesystem transactions, and comprehensive terminal sanitization remain pending.
+
+### Phase 5 implementation sequence
+
+- 5A: startup readiness, auth hints, bounded instance-pinned wait-and-bind,
+  transport closure and launcher exit metadata. Implemented; validation pending.
+- 5B: explicit stopped-session replacement, recovery and cleanup.
+- 5C: reusable connection profiles.
+- 5D: daemon version, configuration and diagnostics.
+- 5E: terminal output sanitization and bounded history retention.
+- 5F: operation policies and audit improvements.
+
+Phase 5A deliberately does not infer network health from an open PTY,
+automatically authenticate/reconnect, or terminate a timed-out launcher.
