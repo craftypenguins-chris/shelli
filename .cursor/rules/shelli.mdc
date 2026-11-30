@@ -62,3 +62,8 @@ For task output JSON, track next_offset and inspect lost_bytes; the rolling
 8 MiB window can evict bytes while observers are slow. Do not assume a
 complete transcript when gaps are reported. Keep long-running monitoring
 in a dedicated session. Cancellation remains pending.
+
+For changes to Shelli itself, preserve existing regression coverage. Run
+bash tests/run-all.sh (add --race for race detection). Register every new
+integration script in tests/run_all.py. Remote/privileged tiers require
+explicit approval and configured test targets; see docs/TESTING.md.
