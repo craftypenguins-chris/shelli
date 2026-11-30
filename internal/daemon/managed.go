@@ -12,6 +12,7 @@ import (
 type managedContext struct {
 	instance, expectedHost, expectedUser, prompt, token string
 	generation int
+	readyDeadline time.Time
 	stack []ContextFrame
 	transition string
 	markerTail string
@@ -22,6 +23,11 @@ type managedContext struct {
 type ManagedStatus struct {
 	InstanceID string `json:"instance_id"`
 	State string `json:"state"`
+	Readiness string `json:"readiness"`
+	ReadinessHint string `json:"readiness_hint,omitempty"`
+	ReadyDeadline *time.Time `json:"ready_deadline,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	LauncherExitCode *int `json:"launcher_exit_code,omitempty"`
 	ExpectedHost string `json:"expected_host"`
 	ExpectedUser string `json:"expected_user"`
 	Token string `json:"token,omitempty"`
@@ -61,6 +67,10 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	if m == nil { return nil }
 	status := &ManagedStatus{InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
 	status.ActiveTask=h.activeTask
+	status.Readiness,status.ReadinessHint=readinessState(h)
+	status.StopReason=h.stopReason
+	status.LauncherExitCode=h.launcherExitCode
+	if !m.readyDeadline.IsZero() && m.token=="" { d:=m.readyDeadline; status.ReadyDeadline=&d }
 	status.UncertainReason=m.uncertainReason
 	status.ExpiryReason=m.expiryReason
 	status.Stack = append([]ContextFrame(nil),m.stack...)
