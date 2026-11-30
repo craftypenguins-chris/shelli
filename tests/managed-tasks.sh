@@ -99,6 +99,8 @@ if [[ -z $target ]]; then
   grep -q 'missed 8 bytes' "$TMPDIR/rolling.err" || fail "missing observer loss warning"
   echo "PASS: rolling capture retains latest output and reports evicted bytes"
 fi
+source "$root/tests/task-control.bash"
+check_task_control task-a
 pending=$("$bin" exec task-a --shell --detach 'sleep 30')
 "$bin" daemon restart --force
 status=$("$bin" task status "$pending" --json)
