@@ -384,3 +384,8 @@ Before Phase 4D: added the consolidated runner and branch CI workflow. See
 2026-11-29; no sudo was requested by those tests. Runner execution validation
 is pending. Every subsequent phase must extend the registered cumulative suite.
 Real privileged release tests remain opt-in; hosted CI runs local/race only.
+
+The initial sequential local runner passed all nine selected suites. The
+runner now defaults to eight workers, with --jobs 1 available for diagnosis.
+Remote suites require a successful bounded noninteractive SSH preflight;
+privileged suites remain sequential. Parallel runner validation is pending.
