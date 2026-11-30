@@ -37,6 +37,7 @@ var (
 	execShellFlag bool
 	execDetachFlag bool
 	execFollowFlag bool
+	execInteractiveFlag bool
 	execExpectHost string
 	execExpectUser string
 	execExpectContext string
@@ -46,6 +47,7 @@ func init() {
 	execCmd.Flags().StringVar(&execExpectHost, "expect-host", "", "Require exact remote hostname")
 	execCmd.Flags().StringVar(&execExpectUser, "expect-user", "", "Require exact effective remote username")
 	execCmd.Flags().StringVar(&execExpectContext, "expect-context", "", "Require exact shelli context token")
+	execCmd.Flags().BoolVar(&execInteractiveFlag,"interactive",false,"Enable cooperative shelli_read input in an isolated task subshell")
 	execCmd.Flags().BoolVar(&execFollowFlag,"follow",false,"Start a guarded task and follow its output until completion")
 	execCmd.Flags().BoolVar(&execDetachFlag,"detach",false,"Start a daemon-owned task in a bound guarded session")
 	execCmd.Flags().BoolVar(&execShellFlag, "shell", false, "Wait for Bash completion and propagate remote exit status")
@@ -57,6 +59,7 @@ func init() {
 }
 
 func runExec(cmd *cobra.Command, args []string) error {
+	if execInteractiveFlag && (!execShellFlag || (!execDetachFlag && !execFollowFlag)) { return fmt.Errorf("--interactive requires --shell with --detach or --follow") }
 	if (execDetachFlag || execFollowFlag) && !execShellFlag { return fmt.Errorf("--detach and --follow require --shell") }
 	if execFollowFlag && (execDetachFlag || execJsonFlag || execStripAnsiFlag) { return fmt.Errorf("--follow cannot be combined with --detach, --json or --strip-ansi; safe output is automatic") }
 	if execDetachFlag && execStripAnsiFlag { return fmt.Errorf("use task output for output formatting") }
@@ -93,7 +96,9 @@ func runExec(cmd *cobra.Command, args []string) error {
 			timeout = 300
 		}
 		if execDetachFlag || execFollowFlag {
-			status,err:=client.StartTask(name,input,timeout,guard)
+			var status daemon.TaskStatus
+			var err error
+			if execInteractiveFlag { status,err=client.StartInteractiveTask(name,input,timeout,guard) } else { status,err=client.StartTask(name,input,timeout,guard) }
 			if err!=nil { return err }
 			if execFollowFlag {
 				fmt.Fprintf(os.Stderr,"shelli: task %s\n",status.ID)
