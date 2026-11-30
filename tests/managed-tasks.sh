@@ -4,7 +4,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 bin=$(realpath "${SHELLI_BIN:-$root/shelli}")
 [[ -x $bin ]] || { echo "Build shelli first" >&2; exit 1; }
 export TMPDIR
-TMPDIR=$(mktemp -d /tmp/shelli-tasks.XXXXXXXX)
+TMPDIR=$(mktemp -d "${SHELLI_TEST_TMP_ROOT:-/tmp}/shelli-tasks.XXXXXXXX")
 cleanup() {
   local rc=$?
   trap - EXIT
