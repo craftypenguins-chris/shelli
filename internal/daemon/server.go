@@ -680,6 +680,8 @@ func (s *Server) captureOutput(name string, h *sessionHandle, done <-chan struct
 			} else {
 				s.mu.Lock()
 				if s.handles[name] == h {
+					// Check the deadline before accepting a newly arrived prompt.
+					s.refreshReadinessLocked(h,time.Now())
 					if h.privateMode {
 						h.observePrivate(data)
 						s.observeManagedOutput(h,data)
