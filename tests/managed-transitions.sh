@@ -39,7 +39,7 @@ trap 'exit 143' TERM
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect_fail() { if "$@" >/dev/null 2>&1; then fail "unexpected success: $*"; fi; }
 opts=(--guarded --expect-host "$host" --expect-user "$user")
-if [[ -n $target ]]; then opts+=(--cmd "tsh ssh -tt $target @SHELLI_BASH@"); fi
+if [[ -n $target ]]; then opts+=(--cmd "tsh ssh --no-relogin --request-mode=off -tt $target @SHELLI_BASH@"); fi
 "$bin" create "$name" "${opts[@]}"
 created=1
 deadline=$((SECONDS+90))
