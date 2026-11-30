@@ -114,4 +114,7 @@ Full eight-worker validation passed on 2026-11-29 (17 suites, 0 failures,
 0 skipped suites, 88.1s). Individual optional Go tests may still skip.
 Hosted workflow execution remains unverified. Phase 4D extends the existing
 managed-tasks and privileged managed-transitions suites with task-control
-checks; these new checks await validation.
+checks; full Phase 4D validation passed (17 suites, 90.0s, 211 Go test
+pass events and one skip per normal/race run). Phase 4E adds private
+binary payload and transcript privacy checks to the same cumulative
+suites; these new checks await validation.
