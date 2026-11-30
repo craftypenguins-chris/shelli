@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -10,6 +14,7 @@ import (
 )
 
 var contextBind bool
+var contextWaitReady bool
 var contextRecover bool
 var contextRecoverToken string
 var contextTree bool
@@ -22,14 +27,24 @@ var contextCmd = &cobra.Command{
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if (contextBind && contextRecover) || (contextTree && (contextBind || contextRecover)) { return fmt.Errorf("--tree, --bind and --recover are mutually exclusive") }
+		if contextWaitReady && (contextTree || contextRecover) { return fmt.Errorf("--wait-ready cannot be combined with --tree or --recover") }
 		if contextRecover != (contextRecoverToken!="") { return fmt.Errorf("--recover requires --expect-context with a saved ancestor token") }
 		client := daemon.NewClient()
-		if err := client.EnsureDaemon(); err != nil {
-			return err
-		}
+		if !contextWaitReady { if err := client.EnsureDaemon(); err != nil { return err } }
 		var status *daemon.ManagedStatus
 		var err error
-		if contextRecover { status,err=client.RecoverContext(args[0],contextRecoverToken,contextTimeout) } else if contextBind { status, err = client.BindContext(args[0], contextTimeout) } else { status, err = client.ManagedContext(args[0]) }
+		if contextWaitReady {
+			timeout:=contextTimeout
+			if !cmd.Flags().Changed("timeout") { timeout=90 }
+			ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
+			defer stop()
+			status,err=client.WaitReady(ctx,args[0],timeout,contextBind)
+			if err!=nil {
+				if contextJSON && status!=nil { if data,e:=json.MarshalIndent(status,"","  "); e==nil { fmt.Println(string(data)) } }
+				return err
+			}
+			if !contextBind && !contextJSON { fmt.Printf("Session %s: %s\n",args[0],status.Readiness); return nil }
+		} else if contextRecover { status,err=client.RecoverContext(args[0],contextRecoverToken,contextTimeout) } else if contextBind { status, err = client.BindContext(args[0], contextTimeout) } else { status, err = client.ManagedContext(args[0]) }
 		if err != nil { return err }
 		if status != nil {
 			if contextJSON {
@@ -82,6 +97,7 @@ func init() {
 	contextCmd.Flags().BoolVar(&contextRecover,"recover",false,"Explicitly recover a verified saved ancestor after observed idle child exit")
 	contextCmd.Flags().StringVar(&contextRecoverToken,"expect-context","","Exact saved ancestor token for recovery")
 	contextCmd.Flags().BoolVar(&contextTree, "tree", false, "Show verified managed context stack")
+	contextCmd.Flags().BoolVar(&contextWaitReady,"wait-ready",false,"Wait for the exact guarded prompt; add --bind to verify and bind the same instance")
 	contextCmd.Flags().BoolVar(&contextBind, "bind", false, "Verify and bind the initial guarded Bash context after authentication")
 	contextCmd.Flags().BoolVar(&contextJSON, "json", false, "Show context fields and token")
 	contextCmd.Flags().IntVar(&contextTimeout, "timeout", 15, "Maximum seconds to wait for context")
