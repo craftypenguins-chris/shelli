@@ -24,7 +24,7 @@ The [master development roadmap](docs/DEVELOPMENT-ROADMAP.md) covers the agent-e
 
 ## Regression testing
 
-Run `bash tests/run-all.sh` for all local regression tests, or add `--race` for race detection. Optional remote and privileged tiers, isolated runtimes, result logs and CI are described in [TESTING.md](docs/TESTING.md).
+Run `bash tests/run-all.sh` for all local regression tests (eight concurrent suites by default; use `--jobs 1` for sequential execution), or add `--race` for race detection. Optional remote and privileged tiers, isolated runtimes, result logs and CI are described in [TESTING.md](docs/TESTING.md).
 
 ## Installation
 
