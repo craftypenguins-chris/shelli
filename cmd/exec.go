@@ -35,6 +35,7 @@ var (
 	execStripAnsiFlag bool
 	execJsonFlag      bool
 	execShellFlag bool
+	execRawFlag bool
 	execDetachFlag bool
 	execFollowFlag bool
 	execInteractiveFlag bool
@@ -44,6 +45,7 @@ var (
 )
 
 func init() {
+	execCmd.Flags().BoolVar(&execRawFlag,"raw",false,"Emit unsanitized output (unsafe for terminals)")
 	execCmd.Flags().StringVar(&execExpectHost, "expect-host", "", "Require exact remote hostname")
 	execCmd.Flags().StringVar(&execExpectUser, "expect-user", "", "Require exact effective remote username")
 	execCmd.Flags().StringVar(&execExpectContext, "expect-context", "", "Require exact shelli context token")
@@ -59,6 +61,7 @@ func init() {
 }
 
 func runExec(cmd *cobra.Command, args []string) error {
+	if execRawFlag && (execJsonFlag || execStripAnsiFlag || execDetachFlag) { return fmt.Errorf("--raw cannot be combined with --json, --strip-ansi or --detach") }
 	if execInteractiveFlag && (!execShellFlag || (!execDetachFlag && !execFollowFlag)) { return fmt.Errorf("--interactive requires --shell with --detach or --follow") }
 	if (execDetachFlag || execFollowFlag) && !execShellFlag { return fmt.Errorf("--detach and --follow require --shell") }
 	if execFollowFlag && (execDetachFlag || execJsonFlag || execStripAnsiFlag) { return fmt.Errorf("--follow cannot be combined with --detach, --json or --strip-ansi; safe output is automatic") }
@@ -102,7 +105,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 			if err!=nil { return err }
 			if execFollowFlag {
 				fmt.Fprintf(os.Stderr,"shelli: task %s\n",status.ID)
-				final,err:=followTask(client,status.ID,0,false,100*time.Millisecond)
+				final,err:=followTask(client,status.ID,0,execRawFlag,100*time.Millisecond)
 				if err!=nil { return err }
 				if final.ExitCode==nil || (final.State!="completed" && final.State!="rejected") { return fmt.Errorf("task %s ended in state %s; no verified exit code",status.ID,final.State) }
 				if *final.ExitCode!=0 { os.Exit(*final.ExitCode) }
@@ -122,7 +125,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 				if marshalErr != nil { return marshalErr }
 				fmt.Println(string(data))
 			} else {
-				fmt.Print(result.Output)
+				if execRawFlag { fmt.Print(result.Output) } else { fmt.Print(safeTerminalText(result.Output)) }
 			}
 		}
 		if err != nil {
@@ -178,7 +181,7 @@ func runExec(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Println(string(data))
 	} else {
-		fmt.Print(output)
+		if execRawFlag { fmt.Print(output) } else { fmt.Print(safeTerminalText(output)) }
 	}
 
 	return nil
