@@ -49,6 +49,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	stopRequested bool
 	transportLost bool
 	stopReason string
 	launcherExitCode *int
@@ -262,12 +263,12 @@ func (s *Server) cleanupExpiredSessions() {
 
 	now := time.Now()
 	for name, h := range s.handles {
-		if h.state == StateStopped && h.stoppedAt != nil {
+		if h.state == StateStopped && h.stoppedAt != nil && h.cmd==nil && !h.agentBusy {
 			if now.Sub(*h.stoppedAt) > s.stoppedTTL {
 				if h.screen != nil {
 					h.screen.Close()
 				}
-				s.storage.Delete(name)
+				if err:=s.storage.Delete(name); err!=nil { log.Printf("session cleanup failed: %v",err); continue }
 				delete(s.handles, name)
 			}
 		}
@@ -393,7 +394,7 @@ func (s *Server) handleConn(conn net.Conn) {
 
 	var resp Response
 	switch req.Action {
-	case "create", "create-managed", "create-managed-readiness":
+	case "create", "create-managed", "create-managed-readiness", "create-managed-replace":
 		resp = s.handleCreate(req)
 	case "context-bind", "context-bind-instance":
 		resp = s.handleShellExec(req)
@@ -417,9 +418,9 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
-	case "stop":
+	case "stop", "stop-instance":
 		resp = s.handleStop(req)
-	case "kill":
+	case "kill", "kill-instance":
 		resp = s.handleKill(req)
 	case "search":
 		resp = s.handleSearch(req)
@@ -496,6 +497,8 @@ func (s *Server) handleCreate(req Request) Response {
 		return Response{Error: "daemon is shutting down"}
 	}
 
+	var replacing *sessionHandle
+	archive:=""
 	if h, exists := s.handles[req.Name]; exists {
 		if req.IfNotExists && h.state == StateRunning && h.managed == nil && req.Action == "create" {
 			return Response{Success: true, Data: map[string]interface{}{
@@ -505,12 +508,19 @@ func (s *Server) handleCreate(req Request) Response {
 				"existed": true,
 			}}
 		}
-		return Response{Success: false, Error: fmt.Sprintf("session %q already exists", req.Name)}
+		if req.Action!="create-managed-replace" { return Response{Success: false, Error: fmt.Sprintf("session %q already exists", req.Name)} }
+		if h.managed==nil || h.state!=StateStopped || h.agentBusy || h.cmd!=nil {
+			return Response{Error:"replacement requires a stopped, reaped guarded session; wait for launcher cleanup"}
+		}
+		if req.ExpectedInstance!="" && req.ExpectedInstance!=h.managed.instance { return Response{Error:"replacement instance mismatch"} }
+		replacing=h
+	} else if req.ExpectedInstance!="" {
+		return Response{Error:"expected replacement instance not found"}
 	}
 
 	command := req.Command
 	var managed *managedContext
-	if req.Action == "create-managed" || req.Action == "create-managed-readiness" {
+	if req.Action == "create-managed" || req.Action == "create-managed-readiness" || req.Action=="create-managed-replace" {
 		if req.ReadyTimeout==0 { req.ReadyTimeout=defaultReadyTimeout }
 		if req.ReadyTimeout<1 || req.ReadyTimeout>maxReadyTimeout { return Response{Error:"ready timeout must be 1–900 seconds"} }
 		if req.ExpectHost == "" || req.ExpectUser == "" || req.TUIMode || req.IfNotExists || strings.ContainsAny(req.ExpectHost+req.ExpectUser, "\x00\r\n|") {
@@ -579,10 +589,16 @@ func (s *Server) handleCreate(req Request) Response {
 		meta.ExpectedHost = managed.expectedHost
 		meta.ExpectedUser = managed.expectedUser
 	}
+	abortLaunch:=func(){ ptmx.Close(); _=cmd.Process.Kill(); go cmd.Wait() }
+	if replacing!=nil {
+		archive,err=s.archiveStoppedLocked(replacing)
+		if err!=nil { abortLaunch(); return Response{Error:fmt.Sprintf("archive stopped session: %v; original retained",err)} }
+		if err=s.storage.Delete(req.Name); err!=nil { abortLaunch(); return Response{Error:fmt.Sprintf("remove old session: %v; preserved archive %s",err,archive)} }
+		delete(s.handles,req.Name)
+	}
 	if err := s.storage.Create(req.Name, meta); err != nil {
-		ptmx.Close()
-		cmd.Process.Kill()
-		return Response{Success: false, Error: fmt.Sprintf("create storage: %v", err)}
+		abortLaunch()
+		return Response{Success: false, Error: fmt.Sprintf("create storage: %v; previous archive: %s", err,archive)}
 	}
 
 	h := &sessionHandle{
@@ -614,6 +630,7 @@ func (s *Server) handleCreate(req Request) Response {
 		"cols":       cols,
 		"rows":       rows,
 		"managed":    managed != nil,
+		"archive_path": archive,
 	}}
 }
 
@@ -633,6 +650,13 @@ func (s *Server) captureOutput(name string, h *sessionHandle, done <-chan struct
 				h.managed.uncertainReason="transport_lost"
 			}
 			s.auditLocked(h,"session_transport","closed")
+		}
+		// Give an exiting launcher a chance to report its natural exit
+		// status before escalating. Never signal a recovered numeric PID.
+		if s.handles[name]==h && h.state==StateRunning && !h.stopRequested {
+			h.stopRequested=true
+			proc:=cmd.Process
+			go func(){ time.Sleep(KillGracePeriod); _=proc.Kill() }()
 		}
 		s.mu.Unlock()
 		p.Close()
@@ -1041,94 +1065,29 @@ func (s *Server) handleSend(req Request) Response {
 func (s *Server) handleStop(req Request) Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	h, exists := s.handles[req.Name]
-	if !exists {
-		return Response{Success: false, Error: fmt.Sprintf("session %q not found", req.Name)}
-	}
-
-	if h.managed != nil && h.agentBusy { return Response{Error: "guarded operation active; wait for completion before stopping"} }
-	if h.state == StateStopped {
-		return Response{Success: true, Data: "already stopped"}
-	}
-
-	if h.done != nil {
-		close(h.done)
-		h.done = nil
-	}
-
-	if h.pty != nil {
-		h.pty.Close()
-		h.pty = nil
-	}
-
-	if h.cmd != nil {
-		proc := h.cmd.Process
-		h.cmd = nil
-		proc.Signal(syscall.SIGTERM)
-		go func() {
-			time.Sleep(KillGracePeriod)
-			proc.Signal(syscall.SIGKILL)
-		}()
-	}
-	// screen stays alive for post-stop reads (emulator retains last screen state)
-
-	h.state = StateStopped
-	h.stopReason="operator_stopped"
-	now := time.Now()
-	h.stoppedAt = &now
-
-	s.storage.UpdateMeta(req.Name, func(meta *SessionMeta) {
-		meta.State = StateStopped
-		meta.StoppedAt = &now
-		meta.StopReason=h.stopReason
-	})
-
-	return Response{Success: true}
+	h:=s.handles[req.Name]
+	if h==nil { return Response{Error:fmt.Sprintf("session %q not found",req.Name)} }
+	if req.Action=="stop-instance" && (h.managed==nil || req.ExpectedInstance=="" || req.ExpectedInstance!=h.managed.instance) { return Response{Error:"session instance mismatch"} }
+	if h.managed!=nil && h.agentBusy { return Response{Error:"guarded operation active; wait for completion before stopping"} }
+	if h.state==StateStopped { return Response{Success:true,Data:"already stopped"} }
+	if err:=s.stopSessionLocked(h,"operator_stopped"); err!=nil { return Response{Error:fmt.Sprintf("stop requested; metadata update failed: %v",err)} }
+	return Response{Success:true}
 }
 
 func (s *Server) handleKill(req Request) Response {
 	s.mu.Lock()
-
-	h, exists := s.handles[req.Name]
-	if !exists {
-		s.mu.Unlock()
-		return Response{Success: false, Error: fmt.Sprintf("session %q not found", req.Name)}
+	defer s.mu.Unlock()
+	h:=s.handles[req.Name]
+	if h==nil { return Response{Error:fmt.Sprintf("session %q not found",req.Name)} }
+	if req.Action=="kill-instance" && (h.managed==nil || req.ExpectedInstance=="" || req.ExpectedInstance!=h.managed.instance) { return Response{Error:"session instance mismatch"} }
+	if h.managed!=nil && h.agentBusy { return Response{Error:"guarded operation active; wait for completion before killing"} }
+	if h.state==StateRunning {
+		if err:=s.stopSessionLocked(h,"operator_killed"); err!=nil { return Response{Error:fmt.Sprintf("stop requested; metadata update failed: %v",err)} }
 	}
-
-	if h.managed != nil && h.agentBusy {
-		s.mu.Unlock()
-		return Response{Error: "guarded operation active; wait for completion before killing"}
-	}
-	var proc *os.Process
-	if h.state == StateRunning {
-		if h.done != nil {
-			close(h.done)
-		}
-		if h.pty != nil {
-			h.pty.Close()
-		}
-		if h.cmd != nil {
-			proc = h.cmd.Process
-		}
-	}
-
-	if h.screen != nil {
-		h.screen.Close()
-	}
-	s.storage.Delete(req.Name)
-	delete(s.handles, req.Name)
-	s.mu.Unlock()
-
-	if proc != nil {
-		go func() {
-			proc.Signal(syscall.SIGTERM)
-			time.Sleep(KillGracePeriod)
-			proc.Signal(syscall.SIGKILL)
-		}()
-	}
-
-	return Response{Success: true}
+	if h.screen!=nil { h.screen.Close() }
+	if err:=s.storage.Delete(req.Name); err!=nil { return Response{Error:fmt.Sprintf("delete session: %v",err)} }
+	delete(s.handles,req.Name)
+	return Response{Success:true}
 }
 
 func (s *Server) handleSize(req Request) Response {
