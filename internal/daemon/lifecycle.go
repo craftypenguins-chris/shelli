@@ -11,6 +11,13 @@ import (
 
 // DaemonStatus describes the daemon without starting it.
 type DaemonStatus struct {
+	Configuration *DaemonConfiguration `json:"configuration,omitempty"`
+	Build *BuildIdentity `json:"build,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	UptimeSeconds int64 `json:"uptime_seconds"`
+	ActiveOperations int `json:"active_operations"`
+	UncertainSessions int `json:"uncertain_sessions"`
+	PendingLauncherCleanup int `json:"pending_launcher_cleanup"`
 	Running bool `json:"running"`
 	PID int `json:"pid,omitempty"`
 	Protocol int `json:"protocol,omitempty"`
