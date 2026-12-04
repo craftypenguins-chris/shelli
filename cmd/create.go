@@ -17,6 +17,7 @@ var createCmd = &cobra.Command{
 
 var (
 	createGuarded bool
+	createProfile string
 	createReplaceStopped bool
 	createExpectedInstance string
 	createReadyTimeout int
@@ -33,6 +34,7 @@ var (
 )
 
 func init() {
+	createCmd.Flags().StringVar(&createProfile,"profile","","Create a guarded session using a validated connection profile")
 	createCmd.Flags().BoolVar(&createReplaceStopped,"replace-stopped",false,"Archive and replace a stopped guarded session; never replace a running session")
 	createCmd.Flags().StringVar(&createExpectedInstance,"expect-instance","","Require exact stopped session instance for replacement")
 	createCmd.Flags().IntVar(&createReadyTimeout,"ready-timeout",0,"Initial guarded prompt deadline, seconds (default 120; range 1–900)")
@@ -51,6 +53,18 @@ func init() {
 
 func runCreate(cmd *cobra.Command, args []string) error {
 	name := args[0]
+	var selected *daemon.ConnectionProfile
+	if cmd.Flags().Changed("profile") {
+		if createProfile=="" { return fmt.Errorf("--profile must not be empty") }
+		for _,flag:=range []string{"cmd","expect-host","expect-user","ready-timeout","env","cwd","tui","if-not-exists"} { if cmd.Flags().Changed(flag) { return fmt.Errorf("--profile cannot be combined with --%s",flag) } }
+		if cmd.Flags().Changed("guarded") && !createGuarded { return fmt.Errorf("profiles require guarded execution") }
+		config,err:=readProfiles()
+		if err!=nil { return err }
+		p,ok:=config.Profiles[createProfile]
+		if !ok { return fmt.Errorf("profile not found") }
+		selected=&p
+		createGuarded=true
+	}
 	if createReplaceStopped && (!createGuarded || createIfNotExistsFlag) { return fmt.Errorf("--replace-stopped requires --guarded and forbids --if-not-exists") }
 	if cmd.Flags().Changed("expect-instance") && (!createReplaceStopped || createExpectedInstance=="") { return fmt.Errorf("--expect-instance requires --replace-stopped and a nonempty value") }
 	if cmd.Flags().Changed("ready-timeout") && (!createGuarded || createReadyTimeout<1 || createReadyTimeout>900) { return fmt.Errorf("--ready-timeout requires --guarded and 1–900 seconds") }
@@ -62,6 +76,8 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
 	data, err := client.Create(name, daemon.CreateOptions{
 		Guarded: createGuarded,
+		ProfileName:createProfile,
+		Profile:selected,
 		ReplaceStopped:createReplaceStopped,
 		ExpectedInstance:createExpectedInstance,
 		ReadyTimeout: createReadyTimeout,
