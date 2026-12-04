@@ -255,6 +255,7 @@ type InfoResponse struct {
 	CreatedAt     string           `json:"created_at"`
 	StoppedAt     string           `json:"stopped_at,omitempty"`
 	BytesBuffered int64            `json:"bytes_buffered"`
+	OutputDropped int64 `json:"output_dropped,omitempty"`
 	ReadPosition  int64            `json:"read_position"`
 	Cols          int              `json:"cols"`
 	Rows          int              `json:"rows"`
