@@ -78,6 +78,7 @@ func (s *Server) archiveStoppedLocked(h *sessionHandle) (string,error) {
 	if h.state!=StateStopped || h.agentBusy || h.cmd!=nil || h.managed==nil { return "",fmt.Errorf("replacement requires a stopped, reaped guarded session") }
 	root:=filepath.Join(s.socketDir,"archives")
 	if err:=EnsurePrivateDir(root); err!=nil { return "",err }
+	if err:=s.checkArchiveCapacityLocked(root,h.name); err!=nil { return "",err }
 	id,err:=newFrameID()
 	if err!=nil { return "",err }
 	tmp,err:=os.MkdirTemp(root,".pending-")
@@ -86,6 +87,7 @@ func (s *Server) archiveStoppedLocked(h *sessionHandle) (string,error) {
 	if fs,ok:=s.storage.(*FileStorage); ok {
 		fs.mu.RLock()
 		err=func()error{
+			if fs.trimFailed[h.name] { return fmt.Errorf("history compaction uncertain; archive refused") }
 			for _,pair:=range [][2]string{{fs.metaPath(h.name),"session.meta"},{fs.outputPath(h.name),"session.out"}} {
 				f,e:=OpenPrivateFile(pair[0],os.O_RDONLY)
 				if e!=nil { return e }
@@ -116,4 +118,53 @@ func archiveMemorySnapshot(storage OutputStorage,name,dir string) error {
 	output,err:=storage.ReadAll(name)
 	if err!=nil { return err }
 	return copyArchiveFile(filepath.Join(dir,"session.out"),bytes.NewReader(output))
+}
+
+// Refuse another archive if it would exceed the configured logical byte
+// or directory count budget. Never automatically delete older archives.
+// Existing pending directories from interrupted copies consume budget too.
+func (s *Server) checkArchiveCapacityLocked(root,name string) error {
+	limit,countLimit:=int64(1<<30),128
+	if s.configuration!=nil { limit=s.configuration.Settings.ArchiveMaxBytes; countLimit=s.configuration.Settings.ArchiveMaxCount }
+	entries,err:=os.ReadDir(root)
+	if err!=nil { return err }
+	var used int64
+	count:=0
+	for _,entry:=range entries {
+		dir:=filepath.Join(root,entry.Name())
+		if err:=validatePrivateDir(dir); err!=nil { return fmt.Errorf("unexpected archive entry: %w",err) }
+		count++
+		children,err:=os.ReadDir(dir)
+		if err!=nil { return err }
+		for _,child:=range children {
+			if child.Name()!="session.meta" && child.Name()!="session.out" { return fmt.Errorf("unexpected archive file") }
+			f,err:=OpenPrivateFile(filepath.Join(dir,child.Name()),os.O_RDONLY)
+			if err!=nil { return err }
+			info,err:=f.Stat()
+			f.Close()
+			if err!=nil { return err }
+			if info.Size()>limit-used { return fmt.Errorf("archive byte budget exhausted; review existing archives") }
+			used+=info.Size()
+		}
+	}
+	if count>=countLimit { return fmt.Errorf("archive count budget exhausted; review existing archives") }
+	size,err:=s.storage.Size(name)
+	if err!=nil { return err }
+	var metadataBytes int64
+	if fs,ok:=s.storage.(*FileStorage); ok {
+		f,err:=OpenPrivateFile(fs.metaPath(name),os.O_RDONLY)
+		if err!=nil { return err }
+		info,err:=f.Stat()
+		f.Close()
+		if err!=nil { return err }
+		metadataBytes=info.Size()
+	} else {
+		meta,err:=s.storage.LoadMeta(name)
+		if err!=nil { return err }
+		data,err:=json.MarshalIndent(meta,"","  ")
+		if err!=nil { return err }
+		metadataBytes=int64(len(data))
+	}
+	if size>limit-used || metadataBytes>limit-used-size { return fmt.Errorf("archive byte budget exhausted; review existing archives") }
+	return nil
 }
