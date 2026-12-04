@@ -244,7 +244,8 @@ func decodeTask[T any](resp *Response,err error) (T,error) {
 }
 
 func (c *Client) StartTask(name,input string,timeout int,guard ShellGuard) (TaskStatus,error) {
-	return decodeTask[TaskStatus](c.send(Request{Action:"task-start",Name:name,Input:input,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
+	action:="task-start"; if timeout==0 { action+="-default" }
+	return decodeTask[TaskStatus](c.send(Request{Action:action,Name:name,Input:input,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
 }
 
 func (c *Client) ListTasks(session string) ([]TaskStatus,error) {
