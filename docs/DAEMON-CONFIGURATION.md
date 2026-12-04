@@ -82,3 +82,8 @@ suite exercises diagnostic non-mutation, same-binary reporting, config
 drift, restart refusal, explicit apply and configured automatic startup.
 Go tests cover strict parsing, permissions, default handling and bounds.
 Full Phase 5D validation is pending.
+
+Phase 5E adds file_history_bytes (default 64 MiB per session),
+archive_max_bytes (default 1 GiB) and archive_max_count (default 128).
+See [history retention](HISTORY-RETENTION.md) for destructive eviction,
+startup compaction, archive admission and safe display semantics.
