@@ -140,3 +140,8 @@ Phase 5C full regression passed (17 suites, 118.8s, d79835c) after fixing the
 integration assertion for timeout_seconds. Phase 5D adds isolated config
 fixtures, schema and permissions tests, live daemon build/config diagnostics,
 restart refusal and configured autostart. Full Phase 5D validation pending.
+
+Phase 5D full regression passed (17 suites, 143.8s, 0c86e7b). Phase 5E
+adds file history eviction and recovery tests, archive quota refusal, and
+safe/raw CLI rendering with configured file cap in the existing lifecycle
+suite. Full Phase 5E validation pending.
