@@ -11,11 +11,18 @@ import (
 )
 
 type FileStorage struct {
+	maxHistoryBytes int64
+	trimFailed map[string]bool
 	dataDir string
 	mu      sync.RWMutex
 }
 
 func NewFileStorage(dataDir string) (*FileStorage, error) {
+	return NewBoundedFileStorage(dataDir,DefaultFileHistoryBytes)
+}
+
+func NewBoundedFileStorage(dataDir string,limit int64) (*FileStorage,error) {
+	if limit<1 || limit>1024*1024*1024 { return nil,fmt.Errorf("invalid file history limit") }
 	if err := EnsurePrivateDir(dataDir); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
@@ -29,7 +36,9 @@ func NewFileStorage(dataDir string) (*FileStorage, error) {
 			if err != nil { return nil, err }; f.Close()
 		}
 	}
-	return &FileStorage{dataDir: dataDir}, nil
+	s:=&FileStorage{dataDir:dataDir,maxHistoryBytes:limit,trimFailed:make(map[string]bool)}
+	if err:=s.recoverHistory(); err!=nil { return nil,err }
+	return s,nil
 }
 
 func (s *FileStorage) outputPath(session string) string {
@@ -40,25 +49,29 @@ func (s *FileStorage) metaPath(session string) string {
 	return filepath.Join(s.dataDir, session+".meta")
 }
 
-func (s *FileStorage) Append(session string, data []byte) error {
+func (s *FileStorage) Append(session string,data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	f, err := OpenPrivateFile(s.outputPath(session), os.O_APPEND|os.O_WRONLY|os.O_CREATE)
-	if err != nil {
-		return fmt.Errorf("open output file: %w", err)
-	}
+	if s.trimFailed[session] { return fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
+	f,err:=OpenPrivateFile(s.outputPath(session),os.O_APPEND|os.O_RDWR)
+	if err!=nil { return err }
 	defer f.Close()
-
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("write output: %w", err)
+	info,err:=f.Stat()
+	if err!=nil { return err }
+	if info.Size()+int64(len(data))>s.maxHistoryBytes {
+		err=s.compactLocked(session,f,info.Size(),data)
+		if err!=nil { s.trimFailed[session]=true }
+		return err
 	}
-	return nil
+	n,err:=f.Write(data)
+	if err==nil && n!=len(data) { err=io.ErrShortWrite }
+	return err
 }
 
 func (s *FileStorage) ReadFrom(session string, offset int64) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.trimFailed[session] { return nil,fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	f, err := OpenPrivateFile(s.outputPath(session), os.O_RDONLY)
 	if err != nil {
@@ -83,6 +96,7 @@ func (s *FileStorage) ReadFrom(session string, offset int64) ([]byte, error) {
 func (s *FileStorage) ReadAll(session string) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.trimFailed[session] { return nil,fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	data, err := readPrivateFile(s.outputPath(session))
 	if err != nil {
@@ -97,6 +111,7 @@ func (s *FileStorage) ReadAll(session string) ([]byte, error) {
 func (s *FileStorage) Size(session string) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.trimFailed[session] { return 0,fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	f, err := OpenPrivateFile(s.outputPath(session), os.O_RDONLY)
 	if err != nil {
@@ -114,6 +129,7 @@ func (s *FileStorage) Size(session string) (int64, error) {
 func (s *FileStorage) Clear(session string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trimFailed[session] { return fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	if _, err := os.Stat(s.metaPath(session)); os.IsNotExist(err) {
 		return fmt.Errorf("session %q not found", session)
@@ -169,6 +185,7 @@ func (s *FileStorage) Create(session string, meta *SessionMeta) error {
 func (s *FileStorage) Delete(session string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trimFailed[session] { return fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	if err:=os.Remove(s.outputPath(session)); err!=nil && !os.IsNotExist(err) { return err }
 	if err:=os.Remove(s.metaPath(session)); err!=nil && !os.IsNotExist(err) { return err }
@@ -186,6 +203,7 @@ func (s *FileStorage) Exists(session string) bool {
 func (s *FileStorage) LoadMeta(session string) (*SessionMeta, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.trimFailed[session] { return nil,fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	data, err := readPrivateFile(s.metaPath(session))
 	if err != nil {
@@ -205,6 +223,7 @@ func (s *FileStorage) LoadMeta(session string) (*SessionMeta, error) {
 func (s *FileStorage) SaveMeta(session string, meta *SessionMeta) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trimFailed[session] { return fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 	return s.saveMetaLocked(session, meta)
 }
 
@@ -214,7 +233,7 @@ func (s *FileStorage) saveMetaLocked(session string, meta *SessionMeta) error {
 		return fmt.Errorf("marshal meta: %w", err)
 	}
 
-	if err := writePrivateFile(s.metaPath(session), data); err != nil {
+	if err := atomicHistoryFile(s.metaPath(session), data); err != nil {
 		return fmt.Errorf("write meta: %w", err)
 	}
 	return nil
@@ -223,6 +242,7 @@ func (s *FileStorage) saveMetaLocked(session string, meta *SessionMeta) error {
 func (s *FileStorage) UpdateMeta(session string, fn func(meta *SessionMeta)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trimFailed[session] { return fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 
 	meta, err := s.loadMetaLocked(session)
 	if err != nil {
@@ -276,6 +296,7 @@ func writePrivateFile(path string, data []byte) error {
 func (s *FileStorage) ReadNew(session,cursor string) (CursorRead,error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.trimFailed[session] { return CursorRead{},fmt.Errorf("history compaction uncertain; restart daemon for recovery") }
 	meta,err:=s.loadMetaLocked(session)
 	if err!=nil { return CursorRead{},err }
 	f,err:=OpenPrivateFile(s.outputPath(session),os.O_RDONLY)
