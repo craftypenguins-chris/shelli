@@ -22,12 +22,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+export SHELLI_DAEMON_CONFIG="$TMPDIR/daemon.json"
+(umask 077; printf '{"stopped_ttl":"1h"}\n' > "$SHELLI_DAEMON_CONFIG")
+
 status() { "$bin" daemon status --json; }
+status | grep -q '"running": false'
+"$bin" daemon config --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["present"] and r["settings"]["stopped_ttl_seconds"]==3600'
+"$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert not r["daemon"]["running"] and r["build_match"]=="not_running"'
 status | grep -q '"running": false'
 "$bin" daemon stop
 status | grep -q '"running": false'
 "$bin" daemon start
 status | grep -q '"running": true'
+"$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["build_match"]=="same" and r["config_match"]=="same"; assert len(r["daemon"]["build"]["sha256"])==64; assert r["daemon"]["configuration"]["settings"]["stopped_ttl_seconds"]==3600'
 "$bin" daemon start
 "$bin" create lifecycle-test --cmd 'bash --noprofile --norc -i'
 status | grep -q '"active_sessions": 1'
@@ -40,7 +47,22 @@ if "$bin" daemon restart; then
   exit 1
 fi
 status | grep -q '"active_sessions": 1'
-"$bin" daemon restart --force
+printf '{"stopped_ttl":"2h"}\n' > "$SHELLI_DAEMON_CONFIG"
+"$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["config_match"]=="different"; assert r["daemon"]["configuration"]["settings"]["stopped_ttl_seconds"]==3600'
+if "$bin" daemon restart --force; then
+  echo "FAIL: restart silently changed daemon settings" >&2; exit 1
+fi
+if "$bin" daemon restart --apply-config; then
+  echo "FAIL: config apply did not protect active session" >&2; exit 1
+fi
+printf '{"unknown":true}\n' > "$SHELLI_DAEMON_CONFIG"
+if "$bin" daemon restart --force --apply-config; then
+  echo "FAIL: invalid configuration did not prevent restart" >&2; exit 1
+fi
+status | grep -q '"active_sessions": 1'
+printf '{"stopped_ttl":"2h"}\n' > "$SHELLI_DAEMON_CONFIG"
+"$bin" daemon restart --force --apply-config
+"$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["config_match"]=="same"; assert r["daemon"]["configuration"]["settings"]["stopped_ttl_seconds"]==7200'
 status | grep -q '"active_sessions": 0'
 status | grep -q '"stopped_sessions": 1'
 "$bin" kill lifecycle-test
@@ -48,4 +70,9 @@ status | grep -q '"stopped_sessions": 1'
 status | grep -q '"running": false'
 "$bin" daemon restart
 status | grep -q '"running": true'
-echo "PASS: isolated daemon lifecycle CLI"
+"$bin" daemon stop
+printf '{"backend":"memory","max_output_bytes":4096}\n' > "$SHELLI_DAEMON_CONFIG"
+"$bin" create memory-test --cmd 'bash --noprofile --norc -i'
+"$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); s=r["daemon"]["configuration"]["settings"]; assert r["config_match"]=="same" and s["backend"]=="memory" and s["max_output_bytes"]==4096'
+"$bin" kill memory-test
+echo "PASS: isolated daemon lifecycle, configuration, restart guards and diagnostics"
