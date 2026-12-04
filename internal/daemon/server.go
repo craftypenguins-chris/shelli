@@ -326,6 +326,8 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	ProfileName string `json:"profile_name,omitempty"`
+	Profile *ConnectionProfile `json:"profile,omitempty"`
 	TaskID string `json:"task_id,omitempty"`
 	ReadyTimeout int `json:"ready_timeout,omitempty"`
 	ExpectedInstance string `json:"expected_instance,omitempty"`
@@ -397,7 +399,7 @@ func (s *Server) handleConn(conn net.Conn) {
 
 	var resp Response
 	switch req.Action {
-	case "create", "create-managed", "create-managed-readiness", "create-managed-replace":
+	case "create", "create-managed", "create-managed-readiness", "create-managed-replace", "create-profile", "create-profile-replace":
 		resp = s.handleCreate(req)
 	case "context-bind", "context-bind-instance":
 		resp = s.handleShellExec(req)
@@ -489,6 +491,15 @@ func (s *Server) handleDaemonStatus() Response {
 }
 
 func (s *Server) handleCreate(req Request) Response {
+	var profile *ProfileDefaults
+	if req.Action=="create-profile" || req.Action=="create-profile-replace" {
+		if req.Profile==nil || req.Command!="" || req.ExpectHost!="" || req.ExpectUser!="" || len(req.Env)>0 || req.Cwd!="" || req.TUIMode || req.IfNotExists || req.ReadyTimeout!=0 { return Response{Error:"profile creation forbids conflicting connection overrides"} }
+		d,command,err:=req.Profile.Resolve(req.ProfileName)
+		if err!=nil { return Response{Error:err.Error()} }
+		profile=&d
+		req.Command,req.ExpectHost,req.ExpectUser,req.ReadyTimeout=command,req.Profile.ExpectedHost,req.Profile.ExpectedUser,d.ReadyTimeout
+		if req.Action=="create-profile-replace" { req.Action="create-managed-replace" } else { req.Action="create-managed-readiness" }
+	} else if req.Profile!=nil || req.ProfileName!="" { return Response{Error:"profile requires profile creation action"} }
 	if err := ValidateSessionName(req.Name); err != nil {
 		return Response{Success: false, Error: err.Error()}
 	}
@@ -532,7 +543,7 @@ func (s *Server) handleCreate(req Request) Response {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil { return Response{Error: err.Error()} }
 		instance := hex.EncodeToString(nonce[:])
-		managed = &managedContext{instance: instance, expectedHost: req.ExpectHost, expectedUser: req.ExpectUser, prompt: "shelli-ready-"+instance+":"}
+		managed = &managedContext{profile:profile, instance: instance, expectedHost: req.ExpectHost, expectedUser: req.ExpectUser, prompt: "shelli-ready-"+instance+":"}
 		if command == "" { command = "@SHELLI_BASH@" }
 		if strings.Count(command, "@SHELLI_BASH@") != 1 { return Response{Error: "guarded --cmd must contain exactly one @SHELLI_BASH@ placeholder"} }
 		command = strings.Replace(command, "@SHELLI_BASH@", "env PS1="+managed.prompt+" bash --noprofile --norc -i", 1)
@@ -595,6 +606,7 @@ func (s *Server) handleCreate(req Request) Response {
 
 	if managed != nil {
 		meta.Managed = true
+		meta.Profile=profile
 		meta.InstanceID = managed.instance
 		meta.ExpectedHost = managed.expectedHost
 		meta.ExpectedUser = managed.expectedUser
@@ -639,6 +651,7 @@ func (s *Server) handleCreate(req Request) Response {
 		"rows":       rows,
 		"managed":    managed != nil,
 		"archive_path": archive,
+		"profile": profile,
 	}}
 }
 
