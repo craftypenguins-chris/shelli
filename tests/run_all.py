@@ -172,6 +172,13 @@ class Runner:
         case = Path(tempfile.mkdtemp(prefix="c", dir=self.temp))
         logpath = self.logs / (name + ".log")
         env = dict(self.env, TMPDIR=str(case), SHELLI_TEST_TMP_ROOT=str(case))
+        # Never let a test daemon use the operator's persistent config
+        # (especially a production data directory or log path).
+        config = case / "daemon.json"
+        fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("{}\n")
+        env["SHELLI_DAEMON_CONFIG"] = str(config)
         start = time.monotonic()
         rc = 1
         reason = ""
