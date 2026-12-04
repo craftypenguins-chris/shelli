@@ -603,3 +603,5 @@ Contributions welcome. Please:
 4. Open a pull request against `main`
 
 For bugs or feature requests, open an issue first to discuss.
+
+Reusable guarded sessions: see [Connection profiles](docs/CONNECTION-PROFILES.md) for `shelli create SESSION --profile NAME`.
