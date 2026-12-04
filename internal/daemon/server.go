@@ -49,6 +49,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	historyFailed bool
 	stopRequested bool
 	transportLost bool
 	stopReason string
@@ -487,6 +488,7 @@ func (s *Server) handleDaemonStatus() Response {
 	for _,t:=range s.tasks { if taskActive(t.status.State) { status.ActiveTasks++ } }
 	for _, h := range s.handles {
 		if h.agentBusy { status.ActiveOperations++ }
+		if h.historyFailed { status.HistoryFailedSessions++ }
 		if h.managed!=nil && h.agentPoisoned && h.state==StateRunning { status.UncertainSessions++ }
 		if h.cmd!=nil && (h.state==StateStopped || h.transportLost) { status.PendingLauncherCleanup++ }
 		if h.state == StateRunning {
@@ -741,7 +743,7 @@ func (s *Server) captureOutput(name string, h *sessionHandle, done <-chan struct
 					} else {
 						h.observeFrames(data)
 						s.observeManagedOutput(h,data)
-						if err:=storage.Append(name,data); err!=nil { log.Printf("terminal history append failed: %v",err) }
+						if err:=storage.Append(name,data); err!=nil { h.historyFailed=true; log.Printf("terminal history append failed: %v",err) }
 					}
 				}
 				s.mu.Unlock()
@@ -832,6 +834,9 @@ func (s *Server) handleRead(req Request) Response {
 		}
 		result = string(output)
 		totalLen = int64(len(output))
+		meta,err:=storage.LoadMeta(req.Name)
+		if err!=nil { return Response{Error:fmt.Sprintf("load history metadata: %v",err)} }
+		dropped=meta.OutputDropped
 	}
 
 	if req.HeadLines > 0 || req.TailLines > 0 {
@@ -1244,6 +1249,7 @@ func (s *Server) handleInfo(req Request) Response {
 		"command":        h.command,
 		"created_at":     h.createdAt.Format(time.RFC3339),
 		"bytes_buffered": size,
+		"output_dropped": meta.OutputDropped,
 		"read_position":  meta.ReadPos,
 		"cols":           meta.Cols,
 		"rows":           meta.Rows,
