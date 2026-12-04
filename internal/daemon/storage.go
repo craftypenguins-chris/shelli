@@ -10,6 +10,7 @@ const (
 )
 
 type SessionMeta struct {
+	Profile *ProfileDefaults `json:"profile,omitempty"`
 	Managed bool `json:"managed,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
 	ExpectedHost string `json:"expected_host,omitempty"`
