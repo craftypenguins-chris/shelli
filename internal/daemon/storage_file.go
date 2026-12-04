@@ -162,15 +162,16 @@ func (s *FileStorage) Create(session string, meta *SessionMeta) error {
 	}
 	f.Close()
 
-	return s.saveMetaLocked(session, meta)
+	if err:=s.saveMetaLocked(session,meta); err!=nil { _=os.Remove(outPath); return err }
+	return nil
 }
 
 func (s *FileStorage) Delete(session string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	os.Remove(s.outputPath(session))
-	os.Remove(s.metaPath(session))
+	if err:=os.Remove(s.outputPath(session)); err!=nil && !os.IsNotExist(err) { return err }
+	if err:=os.Remove(s.metaPath(session)); err!=nil && !os.IsNotExist(err) { return err }
 	return nil
 }
 
