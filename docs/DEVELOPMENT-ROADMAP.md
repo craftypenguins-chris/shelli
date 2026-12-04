@@ -409,8 +409,8 @@ filesystem transactions, and comprehensive terminal sanitization remain pending.
 - 5A: startup readiness, auth hints, bounded instance-pinned wait-and-bind,
   transport closure and launcher exit metadata. Full regression passed on 2026-12-04 (17 suites, 98.5s; checkout commit not independently verified).
 - 5B: guarded stopped-session replacement with private history archive, instance-pinned stop/kill, bounded abandoned startup and disconnected launcher cleanup. Existing saved-ancestor recovery retained; no arbitrary rebind. Full regression passed 2026-12-04 (17 suites, 104.0s, commit d676525).
-- 5C: reusable [connection profiles](CONNECTION-PROFILES.md) with strict private JSON, local/SSH/Teleport launchers, snapshot execution and privilege defaults, and guarded replacement. Implemented; full regression pending.
-- 5D: daemon version, configuration and diagnostics.
+- 5C: reusable [connection profiles](CONNECTION-PROFILES.md) with strict private JSON, local/SSH/Teleport launchers, snapshot execution and privilege defaults, and guarded replacement. Validated at d79835c on 2026-12-04 (17 suites, 118.8s).
+- 5D: [daemon version, configuration and diagnostics](DAEMON-CONFIGURATION.md): private startup JSON, effective settings and binary identity, read-only doctor, restart preflight and explicit apply. Implemented; full regression pending.
 - 5E: terminal output sanitization and bounded history retention.
 - 5F: operation policies and audit improvements.
 
