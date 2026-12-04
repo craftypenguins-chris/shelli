@@ -106,4 +106,49 @@ expect_fail "$bin" exec "$a" --shell true
 [[ $("$bin" context "$a" --json) == *'"state": "uncertain"'* ]] || fail "missing quarantine"
 [[ $("$bin" exec "$b" --shell 'printf healthy') == healthy ]] || fail "quarantine leaked to other session"
 echo "PASS: automatic guard and isolated quarantine"
+# Replacement must be explicit, instance-pinned, and never overwrite a
+# live session. The old transcript is archived before any replacement.
+old_instance=$("$bin" context "$b" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["instance_id"])')
+replace_opts=(--guarded --replace-stopped --expect-instance "$old_instance" --expect-host "$host" --expect-user "$user")
+if [[ -n $target ]]; then replace_opts+=(--cmd "tsh ssh --no-relogin --request-mode=off -tt $target @SHELLI_BASH@"); fi
+expect_fail "$bin" create "$b" "${replace_opts[@]}"
+expect_fail "$bin" stop "$b" --expect-instance wrong
+expect_fail "$bin" kill "$b" --expect-instance wrong
+"$bin" stop "$b" --expect-instance "$old_instance"
+deadline=$((SECONDS+15))
+while ((SECONDS<deadline)); do
+  status=$("$bin" context "$b" --json)
+  [[ $status == *'"state": "stopped"'* && $status != *'"launcher_cleanup_pending": true'* ]] && break
+  sleep 0.1
+done
+[[ $status == *'"state": "stopped"'* && $status != *'"launcher_cleanup_pending": true'* ]] || fail "launcher not reaped"
+# Read the exact old history before replacement, without modifying the cursor.
+old_history=$("$bin" read "$b" --all --json)
+expect_fail "$bin" create "$b" --guarded --replace-stopped --expect-instance wrong --expect-host "$host" --expect-user "$user"
+replacement=$("$bin" create "$b" "${replace_opts[@]}" --json)
+archive=$(printf '%s' "$replacement" | python3 -c 'import sys,json; print(json.load(sys.stdin)["archive_path"])')
+[[ -d $archive ]] || fail "archive missing"
+# JSON transcript is UTF-8 normalized by Go; compare the known ASCII fixture
+# and the complete stored metadata identity rather than printing history.
+printf '%s' "$old_history" | python3 -c '
+import json,os,stat,sys
+p,instance=sys.argv[1:]
+assert stat.S_IMODE(os.stat(p).st_mode)==0o700
+for n in ("session.meta","session.out"):
+    assert stat.S_IMODE(os.stat(os.path.join(p,n)).st_mode)==0o600
+with open(os.path.join(p,"session.meta")) as f:
+    m=json.load(f)
+assert m["instance_id"]==instance and m["state"]=="stopped"
+with open(os.path.join(p,"session.out"),"rb") as f:
+    raw=f.read()
+assert raw.decode("utf-8",errors="replace")==json.load(sys.stdin)["output"]
+' "$archive" "$old_instance" || fail "archive verification failed"
+new_status=$("$bin" context "$b" --wait-ready --bind --timeout 90 --json)
+new_instance=$(printf '%s' "$new_status" | python3 -c 'import sys,json; print(json.load(sys.stdin)["instance_id"])')
+[[ $new_instance != "$old_instance" ]] || fail "replacement reused instance"
+expect_fail "$bin" stop "$b" --expect-instance "$old_instance"
+expect_fail "$bin" kill "$b" --expect-instance "$old_instance"
+expect_fail "$bin" exec "$b" --shell --expect-context "$tb" 'printf MUST_NOT_RUN'
+[[ $("$bin" exec "$b" --shell 'printf healthy') == healthy ]] || fail "replacement not healthy"
+echo "PASS: stopped replacement, private archive, stale instance rejection"
 echo "All managed-context integration tests passed."
