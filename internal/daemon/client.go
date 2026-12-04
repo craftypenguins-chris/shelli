@@ -62,6 +62,8 @@ func (c *Client) Ping() bool {
 }
 
 type CreateOptions struct {
+	ProfileName string
+	Profile *ConnectionProfile
 	ReplaceStopped bool
 	ExpectedInstance string
 	ReadyTimeout int
@@ -83,14 +85,21 @@ func (c *Client) Create(name string, opts CreateOptions) (map[string]interface{}
 	}
 
 	action := "create"
+	if opts.Profile!=nil {
+		if !opts.Guarded || opts.Command!="" || opts.ExpectHost!="" || opts.ExpectUser!="" || len(opts.Env)>0 || opts.Cwd!="" || opts.ReadyTimeout!=0 || opts.TUIMode || opts.IfNotExists { return nil,fmt.Errorf("profile creation forbids conflicting overrides") }
+		if _,_,err:=opts.Profile.Resolve(opts.ProfileName); err!=nil { return nil,err }
+	} else if opts.ProfileName!="" { return nil,fmt.Errorf("profile definition required") }
 	if opts.ReadyTimeout!=0 && (!opts.Guarded || opts.ReadyTimeout<1 || opts.ReadyTimeout>maxReadyTimeout) { return nil,fmt.Errorf("ready timeout requires guarded creation and 1–900 seconds") }
 	if opts.Guarded { action = "create-managed"; if opts.ReadyTimeout!=0 { action="create-managed-readiness" } } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
 	if opts.ReplaceStopped {
 		if !opts.Guarded || opts.IfNotExists { return nil,fmt.Errorf("replacement requires guarded creation without if-not-exists") }
 		action="create-managed-replace"
 	} else if opts.ExpectedInstance!="" { return nil,fmt.Errorf("expected instance requires replacement") }
+	if opts.Profile!=nil { action="create-profile"; if opts.ReplaceStopped { action="create-profile-replace" } }
 	resp, err := c.send(Request{
 		Action:      action,
+		ProfileName:opts.ProfileName,
+		Profile:opts.Profile,
 		ExpectedInstance: opts.ExpectedInstance,
 		ReadyTimeout: opts.ReadyTimeout,
 		ExpectHost: opts.ExpectHost,
