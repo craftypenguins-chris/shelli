@@ -564,9 +564,16 @@ func (s *Server) handleCreate(req Request) Response {
 		rows = 24
 	}
 
+	// Archive before starting a replacement launcher. If archive fails,
+	// no new remote connection or command is attempted.
+	if replacing!=nil {
+		var archiveErr error
+		archive,archiveErr=s.archiveStoppedLocked(replacing)
+		if archiveErr!=nil { return Response{Error:fmt.Sprintf("archive stopped session: %v; original retained",archiveErr)} }
+	}
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
-		return Response{Success: false, Error: fmt.Sprintf("start pty: %v", err)}
+		return Response{Success: false, Error: fmt.Sprintf("start pty: %v; previous archive: %s", err,archive)}
 	}
 
 	now := time.Now()
@@ -591,8 +598,6 @@ func (s *Server) handleCreate(req Request) Response {
 	}
 	abortLaunch:=func(){ ptmx.Close(); _=cmd.Process.Kill(); go cmd.Wait() }
 	if replacing!=nil {
-		archive,err=s.archiveStoppedLocked(replacing)
-		if err!=nil { abortLaunch(); return Response{Error:fmt.Sprintf("archive stopped session: %v; original retained",err)} }
 		if err=s.storage.Delete(req.Name); err!=nil { abortLaunch(); return Response{Error:fmt.Sprintf("remove old session: %v; preserved archive %s",err,archive)} }
 		delete(s.handles,req.Name)
 	}
