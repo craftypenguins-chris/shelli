@@ -104,3 +104,10 @@ configuration and health before any upgrade. Never force a restart merely
 because binaries differ. Restart with changed effective settings requires
 --apply-config, and disconnecting active sessions separately requires --force.
 Do not assume changing storage backend/path migrates data.
+
+Text read/exec/search escapes terminal controls by default. Use JSON for
+machine consumption and explicit --raw only when intentionally needed;
+never print raw untrusted bytes to a terminal. Inspect dropped_bytes and
+history_failed indicators before relying on history. Retained history is
+bounded and eviction is permanent; archive quota refusal does not delete
+prior archives. Use private machine payloads for binary transfer.
