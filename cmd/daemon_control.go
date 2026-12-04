@@ -50,6 +50,7 @@ func init() {
 				if action=="restart" {
 					cfg,err:=daemon.LoadDaemonConfiguration()
 					if err!=nil { return fmt.Errorf("restart refused before stopping: %w",err) }
+					if err=cfg.CheckPaths(); err!=nil { return fmt.Errorf("restart refused before stopping: %w",err) }
 					status,err:=client.DaemonStatus()
 					if err!=nil { return err }
 					if status.Running && status.Configuration!=nil && status.Configuration.Settings!=cfg.Settings && !applyConfig {
