@@ -98,3 +98,9 @@ profile show NAME --json; create SESSION --profile NAME, then wait-ready
 are snapshots. Never assume profile selection authorizes sudo or Docker.
 Explicit timeouts/privilege limits override profile defaults; use the same
 instance-pinned replacement and context guards as direct creation.
+
+Use daemon doctor --json to compare client and running binary identity,
+configuration and health before any upgrade. Never force a restart merely
+because binaries differ. Restart with changed effective settings requires
+--apply-config, and disconnecting active sessions separately requires --force.
+Do not assume changing storage backend/path migrates data.
