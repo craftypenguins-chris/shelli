@@ -100,7 +100,7 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 	if settings.Backend=="memory" {
 		opts=append(opts,daemon.WithStorage(daemon.NewMemoryStorage(settings.MaxOutputBytes)))
 	} else {
-		fileStorage,err:=daemon.NewFileStorage(settings.DataDir)
+		fileStorage,err:=daemon.NewBoundedFileStorage(settings.DataDir,settings.FileHistoryBytes)
 		if err!=nil { return fmt.Errorf("create file storage: %w",err) }
 		opts=append(opts,daemon.WithStorage(fileStorage))
 	}
