@@ -90,7 +90,8 @@ func ForOutput(readFn ReadFunc, cfg Config) (string, int, error) {
 		time.Sleep(pollInterval)
 	}
 
-	output, pos, _ := readFn()
+	output, pos, err := readFn()
+	if err!=nil { return "",0,err }
 	if pos < cfg.StartPosition {
 		cfg.StartPosition = 0
 	}
