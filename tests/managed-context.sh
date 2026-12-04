@@ -21,9 +21,11 @@ fi
 a="managed-test-$$-$RANDOM-a"
 b="managed-test-$$-$RANDOM-b"
 created=()
+profile_file=
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [[ -n $profile_file ]]; then rm -f -- "$profile_file"; fi
   for name in "${created[@]}"; do
     "$bin" kill "$name" >/dev/null || rc=1
   done
@@ -125,7 +127,25 @@ done
 # Read the exact old history before replacement, without modifying the cursor.
 old_history=$("$bin" read "$b" --all --json)
 expect_fail "$bin" create "$b" --guarded --replace-stopped --expect-instance wrong --expect-host "$host" --expect-user "$user"
-replacement=$("$bin" create "$b" "${replace_opts[@]}" --json)
+# Profile configuration is local to the test runtime, never the user's
+# actual config. Replace using the same target but a fresh profile snapshot.
+profile_file=$(mktemp "${TMPDIR:-/tmp}/shelli-profile.XXXXXXXX")
+chmod 600 "$profile_file"
+python3 - "$profile_file" "$host" "$user" "$target" <<'PY'
+import json,sys
+path,host,user,target=sys.argv[1:]
+p={"transport":"teleport" if target else "local","expected_host":host,
+   "expected_user":user,"ready_timeout":120,"execution_timeout":37,
+   "privilege":{"ttl":"2m","idle_timeout":"30s"}}
+if target: p["target"]=target
+with open(path,"w") as f: json.dump({"profiles":{"fixture":p}},f)
+PY
+"$bin" --profiles-file "$profile_file" profile list --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert len(r)==1 and r[0]["name"]=="fixture"'
+"$bin" --profiles-file "$profile_file" profile show fixture --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["execution_timeout"]==37 and r["privilege_ttl_seconds"]==120'
+expect_fail "$bin" --profiles-file "$profile_file" create "$b" --profile fixture --cmd false
+replacement=$("$bin" --profiles-file "$profile_file" create "$b" --profile fixture --replace-stopped --expect-instance "$old_instance" --json)
+rm -f -- "$profile_file"
+profile_file=
 archive=$(printf '%s' "$replacement" | python3 -c 'import sys,json; print(json.load(sys.stdin)["archive_path"])')
 [[ -d $archive ]] || fail "archive missing"
 # JSON transcript is UTF-8 normalized by Go; compare the known ASCII fixture
@@ -150,5 +170,9 @@ expect_fail "$bin" stop "$b" --expect-instance "$old_instance"
 expect_fail "$bin" kill "$b" --expect-instance "$old_instance"
 expect_fail "$bin" exec "$b" --shell --expect-context "$tb" 'printf MUST_NOT_RUN'
 [[ $("$bin" exec "$b" --shell 'printf healthy') == healthy ]] || fail "replacement not healthy"
-echo "PASS: stopped replacement, private archive, stale instance rejection"
+printf '%s' "$new_status" | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["profile"]["name"]=="fixture" and r["profile"]["execution_timeout"]==37'
+task=$("$bin" exec "$b" --shell --detach 'printf profile-default')
+"$bin" task status "$task" --json | python3 -c 'import sys,json; assert json.load(sys.stdin)["timeout_sec"]==37'
+"$bin" task wait "$task"
+echo "PASS: profile replacement, private archive, independent identity and default timeout"
 echo "All managed-context integration tests passed."
