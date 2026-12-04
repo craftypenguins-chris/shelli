@@ -580,3 +580,59 @@ history remains available.
 Validation: synthetic auth delay, launcher failure, startup timeout and
 late prompt, instance mismatch and active-task loss in Go tests; pinned
 wait-and-bind in local and Teleport integration. Full regression pending.
+
+## Guarded session replacement and launcher cleanup (Phase 5B)
+
+Use context SESSION --json to obtain the current instance_id. Stop with
+an explicit instance expectation, then wait until state is stopped and
+launcher_cleanup_pending is absent or false. Create a new guarded session
+with the desired connection options:
+
+    shelli stop dev-user --expect-instance OLD_INSTANCE
+    shelli context dev-user --json
+    shelli create dev-user --guarded --replace-stopped --expect-instance OLD_INSTANCE \
+      --expect-host HOST --expect-user USER --cmd 'tsh ssh --no-relogin --request-mode=off -tt TARGET @SHELLI_BASH@'
+    shelli context dev-user --wait-ready --bind --timeout 90 --json
+
+Replacement refuses running, busy, unmanaged or unreaped sessions. With
+--expect-instance, a missing or different instance also fails. Without
+that expectation, --replace-stopped can create a previously absent name.
+The new session is unbound with a fresh instance, prompt, context stack,
+history and cursors; no command, privilege or task is replayed. Old task
+records retain their existing instance and expiry rules.
+
+The daemon copies the old retained transcript and metadata into a private
+archive directory under its runtime archives directory (0700, files
+0600). The archive is published before a replacement launcher starts.
+The create response includes archive_path. File-backed transcripts are
+streamed to disk; memory-backed storage archives its retained bytes.
+Archiving fails closed if the copy cannot be completed. The archive is
+not a restoreable session or task-output backup. If later storage
+creation fails, the old name may be unavailable; the archive remains.
+Archive copies may consume disk space and temporarily hold the server
+lock. No automatic archive retention/deletion is enabled; inspect and
+remove them explicitly when no longer required. Runtime /tmp is not a
+durable backup location across host cleanup/reboot.
+
+stop and kill support --expect-instance INSTANCE, using distinct daemon
+actions so older daemons cannot silently ignore the check. Name-only
+legacy operations remain supported; callers should pin destructive
+operations and use context tokens for execution. Existing read/follow
+operations are still name-based, and a reader should reattach after
+replacement. Generalized instance-pinned readers are not yet implemented.
+
+An unbound session that reaches its startup deadline is quarantined
+immediately; after a 10-second grace the daemon requests local launcher
+stop and preserves history. A late prompt never reopens it. Observable
+PTY closure triggers bounded local launcher cleanup; operator stop
+requests TERM then KILL after the existing grace period. Reaping is
+tracked separately from the stopped record. Daemon restart does not
+signal numeric PIDs recovered from metadata. Cleanup targets the owned
+local launcher, not arbitrary process trees or remote workloads. A
+stalled network without observable closure is not automatically detected.
+
+Only the existing explicitly verified saved-ancestor recovery is
+supported for live uncertain contexts. Other ambiguous outcomes require
+stop/replacement, not arbitrary rebind or replay. Existing configured
+stopped-record TTL cleanup skips busy and unreaped sessions. No new
+default TTL is enabled by this phase.
