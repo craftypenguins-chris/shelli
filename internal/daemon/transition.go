@@ -170,6 +170,12 @@ func (s *Server) handleTransition(req Request) Response {
 		return Response{Error:"transition requires an idle, bound, healthy guarded session"}
 	}
 	m:=h.managed
+	if !leaving && (kind=="sudo" || kind=="docker") && m.profile!=nil {
+		if req.TTLSeconds==0 { req.TTLSeconds=m.profile.PrivilegeTTLSeconds }
+		if req.IdleSeconds==0 { req.IdleSeconds=m.profile.PrivilegeIdleSeconds }
+		ttl,idle,limitErr=privilegeLimits(kind,req.TTLSeconds,req.IdleSeconds)
+		if limitErr!=nil { s.mu.Unlock(); return Response{Error:limitErr.Error()} }
+	}
 	s.refreshManagedLocked(h,time.Now())
 	if h.agentPoisoned || (!leaving && m.expiryReason!="") { s.mu.Unlock(); return Response{Error:"context lost or privilege expired; inspect and explicitly leave or recover"} }
 	if len(m.stack)==0 { s.mu.Unlock(); return Response{Error:"missing managed context stack; recreate session"} }
