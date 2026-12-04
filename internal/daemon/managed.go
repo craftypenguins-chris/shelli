@@ -28,6 +28,7 @@ type ManagedStatus struct {
 	ReadyDeadline *time.Time `json:"ready_deadline,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
 	LauncherExitCode *int `json:"launcher_exit_code,omitempty"`
+	LauncherCleanupPending bool `json:"launcher_cleanup_pending,omitempty"`
 	ExpectedHost string `json:"expected_host"`
 	ExpectedUser string `json:"expected_user"`
 	Token string `json:"token,omitempty"`
@@ -70,6 +71,7 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	status.Readiness,status.ReadinessHint=readinessState(h)
 	status.StopReason=h.stopReason
 	status.LauncherExitCode=h.launcherExitCode
+	status.LauncherCleanupPending=h.cmd!=nil && (h.state==StateStopped || h.transportLost)
 	if !m.readyDeadline.IsZero() && m.token=="" { d:=m.readyDeadline; status.ReadyDeadline=&d }
 	status.UncertainReason=m.uncertainReason
 	status.ExpiryReason=m.expiryReason
