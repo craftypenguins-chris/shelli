@@ -95,7 +95,7 @@ func (s *Server) monitorManaged() {
 		case <-s.cleanupStopChan: return
 		case now:=<-t.C:
 			s.mu.Lock()
-			for _,h:=range s.handles { s.refreshManagedLocked(h,now) }
+			for _,h:=range s.handles { s.refreshManagedLocked(h,now); s.cleanupAbandonedStartupLocked(h,now) }
 			s.pruneTasksLocked(now,maxTaskRecords)
 			s.mu.Unlock()
 		}
