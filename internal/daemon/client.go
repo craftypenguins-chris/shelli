@@ -30,6 +30,7 @@ func (c *Client) EnsureDaemon() error {
 	}
 	if !daemonAbsent(err) { return err }
 	if c.customSocketPath != "" { return err }
+	if _,err:=LoadDaemonConfiguration(); err!=nil { return fmt.Errorf("daemon configuration: %w",err) }
 
 	exePath, err := os.Executable()
 	if err != nil {
