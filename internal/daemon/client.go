@@ -62,6 +62,8 @@ func (c *Client) Ping() bool {
 }
 
 type CreateOptions struct {
+	ReplaceStopped bool
+	ExpectedInstance string
 	ReadyTimeout int
 	Guarded bool
 	ExpectHost string
@@ -83,8 +85,13 @@ func (c *Client) Create(name string, opts CreateOptions) (map[string]interface{}
 	action := "create"
 	if opts.ReadyTimeout!=0 && (!opts.Guarded || opts.ReadyTimeout<1 || opts.ReadyTimeout>maxReadyTimeout) { return nil,fmt.Errorf("ready timeout requires guarded creation and 1–900 seconds") }
 	if opts.Guarded { action = "create-managed"; if opts.ReadyTimeout!=0 { action="create-managed-readiness" } } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
+	if opts.ReplaceStopped {
+		if !opts.Guarded || opts.IfNotExists { return nil,fmt.Errorf("replacement requires guarded creation without if-not-exists") }
+		action="create-managed-replace"
+	} else if opts.ExpectedInstance!="" { return nil,fmt.Errorf("expected instance requires replacement") }
 	resp, err := c.send(Request{
 		Action:      action,
+		ExpectedInstance: opts.ExpectedInstance,
 		ReadyTimeout: opts.ReadyTimeout,
 		ExpectHost: opts.ExpectHost,
 		ExpectUser: opts.ExpectUser,
@@ -468,4 +475,18 @@ func extractMapData(resp *Response) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("unexpected response format: %T", resp.Data)
 	}
 	return data, nil
+}
+
+func (c *Client) StopInstance(name,instance string) error {
+	resp,err:=c.send(Request{Action:"stop-instance",Name:name,ExpectedInstance:instance})
+	if err!=nil { return err }
+	if !resp.Success { return fmt.Errorf("%s",resp.Error) }
+	return nil
+}
+
+func (c *Client) KillInstance(name,instance string) error {
+	resp,err:=c.send(Request{Action:"kill-instance",Name:name,ExpectedInstance:instance})
+	if err!=nil { return err }
+	if !resp.Success { return fmt.Errorf("%s",resp.Error) }
+	return nil
 }
