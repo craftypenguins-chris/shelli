@@ -22,9 +22,11 @@ done
 (( ! fresh || sudo_mode )) || { echo "--fresh-auth requires --sudo" >&2; exit 2; }
 name="transition-test-$$-$RANDOM"
 created=0
+profile_file=
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [[ -n $profile_file ]]; then rm -f -- "$profile_file"; fi
   if ((created)); then
     if ! "$bin" kill "$name" >/dev/null; then
       echo "Cleanup failed; inspect disposable session $name" >&2
@@ -40,7 +42,21 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 expect_fail() { if "$@" >/dev/null 2>&1; then fail "unexpected success: $*"; fi; }
 opts=(--guarded --expect-host "$host" --expect-user "$user")
 if [[ -n $target ]]; then opts+=(--cmd "tsh ssh --no-relogin --request-mode=off -tt $target @SHELLI_BASH@"); fi
-"$bin" create "$name" "${opts[@]}"
+if ((sudo_mode)); then
+  profile_file=$(mktemp "${TMPDIR:-/tmp}/shelli-priv-profile.XXXXXXXX")
+  chmod 600 "$profile_file"
+  python3 - "$profile_file" "$host" "$user" "$target" <<'PY'
+import json,sys
+path,host,user,target=sys.argv[1:]
+p={"transport":"teleport" if target else "local","expected_host":host,"expected_user":user,
+   "privilege":{"ttl":"20m","idle_timeout":"8m"}}
+if target: p["target"]=target
+with open(path,"w") as f: json.dump({"profiles":{"fixture":p}},f)
+PY
+  "$bin" --profiles-file "$profile_file" create "$name" --profile fixture
+else
+  "$bin" create "$name" "${opts[@]}"
+fi
 created=1
 deadline=$((SECONDS+90))
 bound=0
@@ -74,7 +90,8 @@ if ((sudo_mode)); then
   # Normalize terminal output for scalar assertions, not in the execution API.
   actual_uid=$("$bin" exec "$name" --shell --strip-ansi 'id -u') || fail "root identity command failed"
   [[ $actual_uid == 0 ]] || fail "expected root UID 0, got $(printf '%q' "$actual_uid")"
-  echo "PASS: root identity verified (MFA occurrence is not inferred)"
+  "$bin" context "$name" --json | python3 -c 'import sys,json,datetime as dt; r=json.load(sys.stdin); f=r["stack"][-1]; assert f["idle_seconds"]==480; assert 1170 < (dt.datetime.fromisoformat(f["expires_at"].replace("Z","+00:00"))-dt.datetime.now(dt.timezone.utc)).total_seconds() <= 1201'
+  echo "PASS: root identity and profile privilege defaults verified (MFA occurrence is not inferred)"
   source "$root/tests/task-control.bash"
   check_task_control "$name"
   source "$root/tests/machine-payload.bash"
@@ -104,7 +121,7 @@ if [[ -n $container ]]; then
   expect_fail "$bin" enter "$name" --shell
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "expired context did not leave to parent"
-  echo "PASS: lifetime expiry denies execution without switching context"
+  echo "PASS: explicit lifetime override denies execution without switching context"
   "$bin" enter "$name" --docker "$container" --ttl 30s --idle-timeout 2s
   sleep 3
   status=$("$bin" context "$name" --json)
