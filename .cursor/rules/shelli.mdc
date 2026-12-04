@@ -85,3 +85,9 @@ For guarded startup, prefer context SESSION --wait-ready --bind --timeout 90.
 Inspect readiness and stop_reason in context --json. Authentication hints
 are advisory; authenticate externally. Startup timeout or lost transport
 requires explicit review/recreation; never replay uncertain operations.
+
+For session replacement, inspect instance_id, use stop --expect-instance,
+wait for stopped with launcher_cleanup_pending false/absent, then create
+--guarded --replace-stopped --expect-instance with the old ID. Bind the new
+instance explicitly. Do not reuse old tokens or assume history readers are
+pinned; archives contain retained private history and must be protected.
