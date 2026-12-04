@@ -293,6 +293,9 @@ func (s *Server) shutdown() {
 		if h.screen != nil {
 			h.screen.Close()
 		}
+		// A stopped record can still own a launcher being reaped. Do
+		// not rely on a grace timer surviving daemon process shutdown.
+		if h.state==StateStopped && h.cmd!=nil { _=h.cmd.Process.Kill() }
 		if h.state == StateRunning {
 			if h.done != nil {
 				close(h.done)
