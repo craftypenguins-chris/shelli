@@ -100,11 +100,13 @@ func parseShellFrame(raw, id string) (ShellResult, bool) {
 // handleShellExec serializes framed commands on an idle Bash PTY.
 // An ambiguous failure poisons framed execution until the session is recreated.
 func (s *Server) handleShellExec(req Request) Response {
+	useDefault:=strings.HasSuffix(req.Action,"-default")
+	if useDefault { req.Action=strings.TrimSuffix(req.Action,"-default"); if req.TimeoutSec!=0 { return Response{Error:"default execution requires omitted timeout"} } }
 	interactive:=req.Action=="task-start-interactive"
 	detached:=req.Action=="task-start" || interactive
 	limit:=3600
 	if detached { limit=86400 }
-	if req.TimeoutSec < 1 || req.TimeoutSec > limit {
+	if !useDefault && (req.TimeoutSec < 1 || req.TimeoutSec > limit) {
 		return Response{Error: fmt.Sprintf("shell timeout must be between 1 and %d seconds",limit)}
 	}
 	if strings.ContainsRune(req.Input, 0) {
@@ -128,6 +130,11 @@ func (s *Server) handleShellExec(req Request) Response {
 	if h == nil || h.state != StateRunning || h.transportLost || h.pty == nil || h.screen != nil {
 		s.mu.Unlock()
 		return Response{Error: "shell execution requires a running non-TUI Bash session"}
+	}
+	if useDefault {
+		req.TimeoutSec=300
+		if h.managed!=nil && h.managed.profile!=nil { req.TimeoutSec=h.managed.profile.ExecutionTimeout }
+		if req.TimeoutSec<1 || req.TimeoutSec>limit { s.mu.Unlock(); return Response{Error:"invalid stored execution timeout"} }
 	}
 	if detached && (h.managed==nil || len(h.managed.stack)==0) { s.mu.Unlock(); return Response{Error:"detached tasks require a bound guarded session"} }
 	s.refreshManagedLocked(h,time.Now())
@@ -344,13 +351,14 @@ func (c *Client) ShellExec(name, input string, timeout int) (*ShellResult, error
 }
 
 func (c *Client) ShellExecGuarded(name, input string, timeout int, guard ShellGuard) (*ShellResult, error) {
-	if timeout < 1 || timeout > 3600 {
+	if timeout < 0 || timeout > 3600 {
 		return nil, fmt.Errorf("shell timeout must be between 1 and 3600 seconds")
 	}
 	action := "shell-exec"
 	if guard.enabled() {
 		action = "shell-exec-guarded"
 	}
+	if timeout==0 { action+="-default" }
 	resp, err := c.send(Request{Action: action, Name: name, Input: input, TimeoutSec: timeout,
 		ExpectHost: guard.Host, ExpectUser: guard.User, ExpectContext: guard.Context})
 	if err != nil {
