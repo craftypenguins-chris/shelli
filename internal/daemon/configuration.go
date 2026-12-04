@@ -1,0 +1,133 @@
+package daemon
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"time"
+)
+
+const maxDaemonConfig = 64*1024
+
+// DaemonSettings is the resolved startup snapshot. Zero TTL disables
+// expiration. OutputBytes is a memory backend limit, not a file quota.
+type DaemonSettings struct {
+	Backend string `json:"backend"`
+	DataDir string `json:"data_dir"`
+	MaxOutputBytes int `json:"max_output_bytes"`
+	StoppedTTLSeconds int `json:"stopped_ttl_seconds"`
+	LogFile string `json:"log_file,omitempty"`
+}
+
+type DaemonConfiguration struct {
+	Path string `json:"path"`
+	Present bool `json:"present"`
+	Settings DaemonSettings `json:"settings"`
+}
+
+type daemonConfigFile struct {
+	Backend *string `json:"backend,omitempty"`
+	DataDir *string `json:"data_dir,omitempty"`
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+	StoppedTTL *string `json:"stopped_ttl,omitempty"`
+	LogFile *string `json:"log_file,omitempty"`
+}
+
+func (s DaemonSettings) Validate() error {
+	if s.Backend!="file" && s.Backend!="memory" { return fmt.Errorf("backend must be file or memory") }
+	if s.MaxOutputBytes<1 || s.MaxOutputBytes>1024*1024*1024 { return fmt.Errorf("max_output_bytes must be 1–1073741824") }
+	if s.StoppedTTLSeconds<0 || s.StoppedTTLSeconds>365*86400 { return fmt.Errorf("stopped TTL must be between zero and 365 days") }
+	if !filepath.IsAbs(s.DataDir) || (s.LogFile!="" && !filepath.IsAbs(s.LogFile)) { return fmt.Errorf("daemon data and log paths must be absolute") }
+	return nil
+}
+
+func LoadDaemonConfiguration() (DaemonConfiguration,error) {
+	runtimeDir,err:=RuntimeDir()
+	if err!=nil { return DaemonConfiguration{},err }
+	cfg:=DaemonConfiguration{Settings:DaemonSettings{Backend:"file",DataDir:filepath.Join(runtimeDir,"data"),MaxOutputBytes:DefaultMaxOutputSize}}
+	path:=os.Getenv("SHELLI_DAEMON_CONFIG")
+	explicit:=path!=""
+	if !explicit {
+		dir,err:=os.UserConfigDir()
+		if err!=nil { return cfg,err }
+		path=filepath.Join(dir,"shelli","daemon.json")
+	}
+	cfg.Path,err=filepath.Abs(path)
+	if err!=nil { return cfg,err }
+	f,err:=OpenPrivateFile(cfg.Path,os.O_RDONLY)
+	if err!=nil {
+		if os.IsNotExist(err) && !explicit { return cfg,cfg.Settings.Validate() }
+		return cfg,err
+	}
+	defer f.Close()
+	cfg.Present=true
+	data,err:=io.ReadAll(io.LimitReader(f,maxDaemonConfig+1))
+	if err!=nil { return cfg,err }
+	if len(data)>maxDaemonConfig { return cfg,fmt.Errorf("daemon configuration exceeds 64 KiB") }
+	tokens:=json.NewDecoder(bytes.NewReader(data))
+	if err=checkProfileJSON(tokens,0); err!=nil { return cfg,fmt.Errorf("invalid daemon configuration JSON") }
+	if _,err=tokens.Token(); err!=io.EOF { return cfg,fmt.Errorf("unexpected trailing daemon configuration JSON") }
+	d:=json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	var raw *daemonConfigFile
+	if err=d.Decode(&raw); err!=nil || raw==nil { return cfg,fmt.Errorf("invalid daemon configuration schema") }
+	if raw.Backend!=nil { cfg.Settings.Backend=*raw.Backend }
+	if raw.DataDir!=nil { cfg.Settings.DataDir=*raw.DataDir }
+	if raw.MaxOutputBytes!=nil { cfg.Settings.MaxOutputBytes=*raw.MaxOutputBytes }
+	if raw.LogFile!=nil { cfg.Settings.LogFile=*raw.LogFile }
+	if raw.StoppedTTL!=nil {
+		ttl,err:=ParseStoppedTTL(*raw.StoppedTTL)
+		if err!=nil { return cfg,err }
+		cfg.Settings.StoppedTTLSeconds=ttl
+	}
+	return cfg,cfg.Settings.Validate()
+}
+
+func ParseStoppedTTL(value string) (int,error) {
+	d,err:=time.ParseDuration(value)
+	if err!=nil || d<0 || d>365*24*time.Hour || d%time.Second!=0 { return 0,fmt.Errorf("stopped TTL must be whole seconds between zero and 365 days") }
+	return int(d/time.Second),nil
+}
+
+type BuildIdentity struct {
+	Version string `json:"version"`
+	Commit string `json:"commit"`
+	Date string `json:"date"`
+	GoVersion string `json:"go_version"`
+	Platform string `json:"platform"`
+	SHA256 string `json:"sha256,omitempty"`
+	VCSModified bool `json:"vcs_modified,omitempty"`
+}
+
+// The Linux proc link refers to the running executable inode, even when
+// the binary on disk has been replaced. Hashing is done once per startup
+// or explicit diagnostic invocation, never per RPC.
+func CurrentBuild(version,commit,date string) BuildIdentity {
+	b:=BuildIdentity{Version:version,Commit:commit,Date:date,GoVersion:runtime.Version(),Platform:runtime.GOOS+"/"+runtime.GOARCH}
+	if info,ok:=debug.ReadBuildInfo(); ok {
+		for _,v:=range info.Settings {
+			if v.Key=="vcs.revision" && (b.Commit=="none" || b.Commit=="") { b.Commit=v.Value }
+			if v.Key=="vcs.time" && (b.Date=="unknown" || b.Date=="") { b.Date=v.Value }
+			if v.Key=="vcs.modified" && v.Value=="true" { b.VCSModified=true }
+		}
+	}
+	path:="/proc/self/exe"
+	if runtime.GOOS!="linux" { path,_=os.Executable() }
+	if f,err:=os.Open(path); err==nil {
+		defer f.Close()
+		h:=sha256.New()
+		if _,err=io.Copy(h,f); err==nil { b.SHA256=hex.EncodeToString(h.Sum(nil)) }
+	}
+	return b
+}
+
+func WithDaemonConfiguration(cfg DaemonConfiguration,build BuildIdentity) ServerOption {
+	return func(s *Server){ s.configuration=&cfg; s.build=&build }
+}
