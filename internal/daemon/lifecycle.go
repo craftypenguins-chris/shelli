@@ -11,6 +11,7 @@ import (
 
 // DaemonStatus describes the daemon without starting it.
 type DaemonStatus struct {
+	HistoryFailedSessions int `json:"history_failed_sessions"`
 	Configuration *DaemonConfiguration `json:"configuration,omitempty"`
 	Build *BuildIdentity `json:"build,omitempty"`
 	StartedAt *time.Time `json:"started_at,omitempty"`
