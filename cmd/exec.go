@@ -93,8 +93,8 @@ func runExec(cmd *cobra.Command, args []string) error {
 		}
 		timeout := execTimeoutFlag
 		if !cmd.Flags().Changed("timeout") {
-			timeout = 300
-		}
+			timeout = 0 // daemon resolves the snapshot default under the operation lock
+		} else if timeout<1 { return fmt.Errorf("--timeout must be positive") }
 		if execDetachFlag || execFollowFlag {
 			var status daemon.TaskStatus
 			var err error
