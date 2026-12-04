@@ -18,6 +18,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License"></a>
 </p>
 
+## Development roadmap
+
+The [master development roadmap](docs/DEVELOPMENT-ROADMAP.md) covers the agent-execution branch, managed contexts, tasks, remote filesystems, reliability and Cursor/MCP integration. See [current agent execution documentation](docs/AGENT-EXECUTION.md) for implemented commands and [remote filesystem design](docs/REMOTE-FILESYSTEM-PLAN.md) for proposed filesystem details. See [access control and security](docs/ACCESS-CONTROL.md) for the private-daemon threat model, upgrade requirements and planned authorization policies.
+
+## Regression testing
+
+Run `bash tests/run-all.sh` for all local regression tests (eight concurrent suites by default; use `--jobs 1` for sequential execution), or add `--race` for race detection. Optional remote and privileged tiers, isolated runtimes, result logs and CI are described in [TESTING.md](docs/TESTING.md).
+
 ## Installation
 
 ### Homebrew (macOS/Linux)
@@ -595,3 +603,7 @@ Contributions welcome. Please:
 4. Open a pull request against `main`
 
 For bugs or feature requests, open an issue first to discuss.
+
+Reusable guarded sessions: see [Connection profiles](docs/CONNECTION-PROFILES.md) for `shelli create SESSION --profile NAME`.
+
+Daemon configuration and diagnostics: see [Daemon configuration](docs/DAEMON-CONFIGURATION.md) for `shelli daemon doctor` and explicit configuration changes.

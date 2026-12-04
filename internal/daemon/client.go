@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"time"
@@ -24,9 +23,16 @@ func NewClientWithSocketPath(path string) *Client {
 }
 
 func (c *Client) EnsureDaemon() error {
-	if c.Ping() {
-		return nil
+	resp, err := c.send(Request{Action:"ping"})
+	if err == nil {
+		if resp.Success { return nil }
+		return fmt.Errorf("daemon ping: %s", resp.Error)
 	}
+	if !daemonAbsent(err) { return err }
+	if c.customSocketPath != "" { return err }
+	cfg,err:=LoadDaemonConfiguration()
+	if err!=nil { return fmt.Errorf("daemon configuration: %w",err) }
+	if err=cfg.CheckPaths(); err!=nil { return fmt.Errorf("daemon configuration paths: %w",err) }
 
 	exePath, err := os.Executable()
 	if err != nil {
@@ -45,21 +51,12 @@ func (c *Client) EnsureDaemon() error {
 	deadline := time.Now().Add(DaemonStartTimeout)
 	for time.Now().Before(deadline) {
 		time.Sleep(DaemonPollInterval)
-		if c.Ping() {
-			return nil
-		}
+		resp, err := c.send(Request{Action:"ping"})
+		if err == nil && resp.Success { return nil }
+		if err != nil && !daemonAbsent(err) { return err }
 	}
 
-	sockPath := ""
-	if sp, err := SocketPath(); err == nil {
-		sockPath = sp
-	}
-	if sockPath != "" {
-		if _, err := os.Stat(sockPath); err == nil {
-			return fmt.Errorf("daemon failed to start within %s. Stale socket found at %s. Try: rm %s && shelli daemon", DaemonStartTimeout, sockPath, sockPath)
-		}
-	}
-	return fmt.Errorf("daemon failed to start within %s. Socket: %s. Try: rm %s && shelli daemon", DaemonStartTimeout, sockPath, sockPath)
+	return fmt.Errorf("daemon failed to start within %s; run shelli daemon in foreground for diagnostics", DaemonStartTimeout)
 }
 
 func (c *Client) Ping() bool {
@@ -68,6 +65,14 @@ func (c *Client) Ping() bool {
 }
 
 type CreateOptions struct {
+	ProfileName string
+	Profile *ConnectionProfile
+	ReplaceStopped bool
+	ExpectedInstance string
+	ReadyTimeout int
+	Guarded bool
+	ExpectHost string
+	ExpectUser string
 	Command     string
 	Env         []string
 	Cwd         string
@@ -82,8 +87,26 @@ func (c *Client) Create(name string, opts CreateOptions) (map[string]interface{}
 		return nil, err
 	}
 
+	action := "create"
+	if opts.Profile!=nil {
+		if !opts.Guarded || opts.Command!="" || opts.ExpectHost!="" || opts.ExpectUser!="" || len(opts.Env)>0 || opts.Cwd!="" || opts.ReadyTimeout!=0 || opts.TUIMode || opts.IfNotExists { return nil,fmt.Errorf("profile creation forbids conflicting overrides") }
+		if _,_,err:=opts.Profile.Resolve(opts.ProfileName); err!=nil { return nil,err }
+	} else if opts.ProfileName!="" { return nil,fmt.Errorf("profile definition required") }
+	if opts.ReadyTimeout!=0 && (!opts.Guarded || opts.ReadyTimeout<1 || opts.ReadyTimeout>maxReadyTimeout) { return nil,fmt.Errorf("ready timeout requires guarded creation and 1–900 seconds") }
+	if opts.Guarded { action = "create-managed"; if opts.ReadyTimeout!=0 { action="create-managed-readiness" } } else if opts.ExpectHost != "" || opts.ExpectUser != "" { return nil, fmt.Errorf("identity expectations require guarded creation") }
+	if opts.ReplaceStopped {
+		if !opts.Guarded || opts.IfNotExists { return nil,fmt.Errorf("replacement requires guarded creation without if-not-exists") }
+		action="create-managed-replace"
+	} else if opts.ExpectedInstance!="" { return nil,fmt.Errorf("expected instance requires replacement") }
+	if opts.Profile!=nil { action="create-profile"; if opts.ReplaceStopped { action="create-profile-replace" } }
 	resp, err := c.send(Request{
-		Action:      "create",
+		Action:      action,
+		ProfileName:opts.ProfileName,
+		Profile:opts.Profile,
+		ExpectedInstance: opts.ExpectedInstance,
+		ReadyTimeout: opts.ReadyTimeout,
+		ExpectHost: opts.ExpectHost,
+		ExpectUser: opts.ExpectUser,
 		Name:        name,
 		Command:     opts.Command,
 		Env:         opts.Env,
@@ -123,34 +146,7 @@ func (c *Client) List() ([]SessionInfo, error) {
 }
 
 func (c *Client) Read(name, mode string, headLines, tailLines int) (string, int, error) {
-	resp, err := c.send(Request{
-		Action:    "read",
-		Name:      name,
-		Mode:      mode,
-		HeadLines: headLines,
-		TailLines: tailLines,
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	if !resp.Success {
-		return "", 0, fmt.Errorf("%s", resp.Error)
-	}
-
-	data, err := extractMapData(resp)
-	if err != nil {
-		return "", 0, err
-	}
-
-	output, ok := data["output"].(string)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid output field")
-	}
-	posFloat, ok := data["position"].(float64)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid position field")
-	}
-	return output, int(posFloat), nil
+	return c.ReadWithCursor(name,mode,"",headLines,tailLines)
 }
 
 func (c *Client) Snapshot(name string, settleMs, timeoutSec, headLines, tailLines int) (string, int, error) {
@@ -259,6 +255,7 @@ type InfoResponse struct {
 	CreatedAt     string           `json:"created_at"`
 	StoppedAt     string           `json:"stopped_at,omitempty"`
 	BytesBuffered int64            `json:"bytes_buffered"`
+	OutputDropped int64 `json:"output_dropped,omitempty"`
 	ReadPosition  int64            `json:"read_position"`
 	Cols          int              `json:"cols"`
 	Rows          int              `json:"rows"`
@@ -342,36 +339,31 @@ func (c *Client) Search(req SearchRequest) (*SearchResponse, error) {
 	return &result, nil
 }
 
-func (c *Client) ReadWithCursor(name, mode, cursor string, headLines, tailLines int) (string, int, error) {
-	resp, err := c.send(Request{
-		Action:    "read",
-		Name:      name,
-		Mode:      mode,
-		Cursor:    cursor,
-		HeadLines: headLines,
-		TailLines: tailLines,
-	})
-	if err != nil {
-		return "", 0, err
-	}
-	if !resp.Success {
-		return "", 0, fmt.Errorf("%s", resp.Error)
-	}
+// ReadResult reports bytes evicted before this cursor consumed them.
+// Position remains the offset in retained terminal history for compatibility.
+type ReadResult struct {
+	Output string `json:"output"`
+	Position int `json:"position"`
+	DroppedBytes int64 `json:"dropped_bytes,omitempty"`
+}
 
-	data, err := extractMapData(resp)
-	if err != nil {
-		return "", 0, err
-	}
+func (c *Client) ReadChunk(name,mode,cursor string,headLines,tailLines int) (ReadResult,error) {
+	resp,err:=c.send(Request{Action:"read",Name:name,Mode:mode,Cursor:cursor,HeadLines:headLines,TailLines:tailLines})
+	if err!=nil { return ReadResult{},err }
+	if !resp.Success { return ReadResult{},fmt.Errorf("%s",resp.Error) }
+	data,err:=extractMapData(resp)
+	if err!=nil { return ReadResult{},err }
+	output,ok:=data["output"].(string)
+	if !ok { return ReadResult{},fmt.Errorf("missing or invalid output field") }
+	pos,ok:=data["position"].(float64)
+	if !ok { return ReadResult{},fmt.Errorf("missing or invalid position field") }
+	dropped,_:=data["dropped_bytes"].(float64)
+	return ReadResult{Output:output,Position:int(pos),DroppedBytes:int64(dropped)},nil
+}
 
-	output, ok := data["output"].(string)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid output field")
-	}
-	posFloat, ok := data["position"].(float64)
-	if !ok {
-		return "", 0, fmt.Errorf("missing or invalid position field")
-	}
-	return output, int(posFloat), nil
+func (c *Client) ReadWithCursor(name,mode,cursor string,headLines,tailLines int) (string,int,error) {
+	chunk,err:=c.ReadChunk(name,mode,cursor,headLines,tailLines)
+	return chunk.Output,chunk.Position,err
 }
 
 func (c *Client) Size(name string) (int, error) {
@@ -408,7 +400,8 @@ type ExecResult struct {
 }
 
 func (c *Client) Exec(name string, opts ExecOptions) (*ExecResult, error) {
-	_, startPos, err := c.Read(name, "all", 0, 0)
+	initial,err:=c.ReadChunk(name,ReadModeAll,"",0,0)
+	startPos:=initial.Position
 	if err != nil {
 		return nil, err
 	}
@@ -428,13 +421,16 @@ func (c *Client) Exec(name string, opts ExecOptions) (*ExecResult, error) {
 	}
 
 	output, pos, err := wait.ForOutput(
-		func() (string, int, error) { return c.Read(name, "all", 0, 0) },
+		func() (string,int,error) {
+			chunk,err:=c.ReadChunk(name,ReadModeAll,"",0,0)
+			if err==nil && chunk.DroppedBytes!=initial.DroppedBytes { err=fmt.Errorf("history evicted during legacy execution; outcome unknown") }
+			return chunk.Output,chunk.Position,err
+		},
 		wait.Config{
 			Pattern:       opts.WaitPattern,
 			SettleMs:      settleMs,
 			TimeoutSec:    timeoutSec,
 			StartPosition: startPos,
-			SizeFunc:      func() (int, error) { return c.Size(name) },
 		},
 	)
 
@@ -457,15 +453,24 @@ func (c *Client) send(req Request) (*Response, error) {
 			return nil, err
 		}
 	}
-	conn, err := net.Dial("unix", sockPath)
+	conn, err := DialPrivateSocket(sockPath, ClientDeadline)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	conn.SetDeadline(time.Now().Add(ClientDeadline))
+	deadline := ClientDeadline
+	if req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-bind-instance" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
+		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
+	}
+	if req.Action=="shell-exec-default" || req.Action=="shell-exec-guarded-default" { deadline=3600*time.Second+ClientDeadline }
+	conn.SetDeadline(time.Now().Add(deadline))
 
 	req.Version = ProtocolVersion
+	// Lifecycle requests must also be able to reach a daemon from an older build.
+	if req.Action == "daemon-status" || req.Action == "daemon-shutdown" {
+		req.Version = 0
+	}
 
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		return nil, err
@@ -488,4 +493,18 @@ func extractMapData(resp *Response) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("unexpected response format: %T", resp.Data)
 	}
 	return data, nil
+}
+
+func (c *Client) StopInstance(name,instance string) error {
+	resp,err:=c.send(Request{Action:"stop-instance",Name:name,ExpectedInstance:instance})
+	if err!=nil { return err }
+	if !resp.Success { return fmt.Errorf("%s",resp.Error) }
+	return nil
+}
+
+func (c *Client) KillInstance(name,instance string) error {
+	resp,err:=c.send(Request{Action:"kill-instance",Name:name,ExpectedInstance:instance})
+	if err!=nil { return err }
+	if !resp.Success { return fmt.Errorf("%s",resp.Error) }
+	return nil
 }

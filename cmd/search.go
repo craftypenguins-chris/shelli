@@ -26,9 +26,11 @@ var (
 	searchIgnoreCaseFlag bool
 	searchStripAnsiFlag bool
 	searchJsonFlag      bool
+	searchRawFlag bool
 )
 
 func init() {
+	searchCmd.Flags().BoolVar(&searchRawFlag,"raw",false,"Emit unsanitized matching text (unsafe for terminals)")
 	searchCmd.Flags().IntVar(&searchBeforeFlag, "before", 0, "Lines of context before each match")
 	searchCmd.Flags().IntVar(&searchAfterFlag, "after", 0, "Lines of context after each match")
 	searchCmd.Flags().IntVar(&searchAroundFlag, "around", 0, "Lines of context before AND after (shorthand for --before N --after N)")
@@ -39,6 +41,7 @@ func init() {
 
 func runSearch(cmd *cobra.Command, args []string) error {
 	name := args[0]
+	if searchRawFlag && (searchJsonFlag || searchStripAnsiFlag) { return fmt.Errorf("--raw cannot be combined with --json or --strip-ansi") }
 	pattern := args[1]
 
 	if searchAroundFlag > 0 && (searchBeforeFlag > 0 || searchAfterFlag > 0) {
@@ -99,6 +102,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 			if searchStripAnsiFlag {
 				display = vterm.StripDefault(line)
 			}
+			if !searchRawFlag { display=safeTerminalText(display) }
 			fmt.Printf("%4d: %s\n", startLine+j, display)
 		}
 
@@ -106,6 +110,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		if searchStripAnsiFlag {
 			display = vterm.StripDefault(match.Line)
 		}
+		if !searchRawFlag { display=safeTerminalText(display) }
 		fmt.Printf(">%3d: %s\n", match.LineNumber, display)
 
 		for j, line := range match.After {
@@ -113,6 +118,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 			if searchStripAnsiFlag {
 				display = vterm.StripDefault(line)
 			}
+			if !searchRawFlag { display=safeTerminalText(display) }
 			fmt.Printf("%4d: %s\n", match.LineNumber+1+j, display)
 		}
 	}

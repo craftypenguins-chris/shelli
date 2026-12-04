@@ -43,7 +43,7 @@ func runInfo(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Session: %s\n", info.Name)
 		fmt.Printf("State:   %s\n", info.State)
 		fmt.Printf("PID:     %d\n", info.PID)
-		fmt.Printf("Command: %s\n", info.Command)
+		fmt.Printf("Command: %s\n", safeTerminalText(info.Command))
 		fmt.Printf("Created: %s\n", info.CreatedAt)
 		if info.StoppedAt != "" {
 			fmt.Printf("Stopped: %s\n", info.StoppedAt)
@@ -53,11 +53,12 @@ func runInfo(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Buffer:  %d bytes\n", info.BytesBuffered)
 		fmt.Printf("ReadPos: %d\n", info.ReadPosition)
+		fmt.Printf("History evicted: %d bytes\n",info.OutputDropped)
 		fmt.Printf("Size:    %dx%d\n", info.Cols, info.Rows)
 		if len(info.Cursors) > 0 {
 			fmt.Printf("Cursors:\n")
 			for name, pos := range info.Cursors {
-				fmt.Printf("  %s: %d\n", name, pos)
+				fmt.Printf("  %s: %d\n", safeTerminalText(name), pos)
 			}
 		}
 	}

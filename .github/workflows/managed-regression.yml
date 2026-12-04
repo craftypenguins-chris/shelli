@@ -1,0 +1,31 @@
+name: Managed regression suite
+
+on:
+  push:
+    branches: [feature/agent-execution]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Cumulative local regression and race tests
+        run: bash tests/run-all.sh --race --log-dir "${{ runner.temp }}/shelli-regression"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shelli-regression-results
+          path: ${{ runner.temp }}/shelli-regression/
+          if-no-files-found: warn
+          retention-days: 14
