@@ -99,7 +99,8 @@ func (s *Server) verifyTaskReturn(h *sessionHandle,p *ptyHandle,active ContextFr
 }
 
 func (c *Client) StartInteractiveTask(name,input string,timeout int,guard ShellGuard) (TaskStatus,error) {
-	return decodeTask[TaskStatus](c.send(Request{Action:"task-start-interactive",Name:name,Input:input,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
+	action:="task-start-interactive"; if timeout==0 { action+="-default" }
+	return decodeTask[TaskStatus](c.send(Request{Action:action,Name:name,Input:input,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
 }
 
 func (c *Client) CancelTask(id string) (TaskStatus,error) {
