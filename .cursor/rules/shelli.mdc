@@ -91,3 +91,10 @@ wait for stopped with launcher_cleanup_pending false/absent, then create
 --guarded --replace-stopped --expect-instance with the old ID. Bind the new
 instance explicitly. Do not reuse old tokens or assume history readers are
 pinned; archives contain retained private history and must be protected.
+
+Prefer validated named profiles for reusable guarded connections. Inspect
+profile show NAME --json; create SESSION --profile NAME, then wait-ready
+--bind. Profiles are private JSON with no credentials, and session defaults
+are snapshots. Never assume profile selection authorizes sudo or Docker.
+Explicit timeouts/privilege limits override profile defaults; use the same
+instance-pinned replacement and context guards as direct creation.
