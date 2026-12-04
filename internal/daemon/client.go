@@ -400,7 +400,8 @@ type ExecResult struct {
 }
 
 func (c *Client) Exec(name string, opts ExecOptions) (*ExecResult, error) {
-	_, startPos, err := c.Read(name, "all", 0, 0)
+	initial,err:=c.ReadChunk(name,ReadModeAll,"",0,0)
+	startPos:=initial.Position
 	if err != nil {
 		return nil, err
 	}
@@ -420,13 +421,16 @@ func (c *Client) Exec(name string, opts ExecOptions) (*ExecResult, error) {
 	}
 
 	output, pos, err := wait.ForOutput(
-		func() (string, int, error) { return c.Read(name, "all", 0, 0) },
+		func() (string,int,error) {
+			chunk,err:=c.ReadChunk(name,ReadModeAll,"",0,0)
+			if err==nil && chunk.DroppedBytes!=initial.DroppedBytes { err=fmt.Errorf("history evicted during legacy execution; outcome unknown") }
+			return chunk.Output,chunk.Position,err
+		},
 		wait.Config{
 			Pattern:       opts.WaitPattern,
 			SettleMs:      settleMs,
 			TimeoutSec:    timeoutSec,
 			StartPosition: startPos,
-			SizeFunc:      func() (int, error) { return c.Size(name) },
 		},
 	)
 
