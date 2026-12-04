@@ -129,3 +129,9 @@ extends managed-context locally and over Teleport with stopped replacement,
 archive verification, fresh identity and stale stop/kill checks. Go tests
 cover binary archive preservation in both storage backends and startup
 cleanup admission. New tests await full runtime validation.
+
+Phase 5B full regression passed (17 suites, 104.0s, d676525). Phase 5C
+extends existing suites with strict profile loading, resolved defaults,
+profile replacement and real privileged default/override checks. OpenSSH
+launcher construction is unit-tested; a real OpenSSH endpoint is not in
+the current integration fixture. Phase 5C full validation pending.
