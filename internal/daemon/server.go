@@ -75,6 +75,9 @@ type sessionHandle struct {
 }
 
 type Server struct {
+	configuration *DaemonConfiguration
+	build *BuildIdentity
+	startedAt time.Time
 	tasks map[string]*taskRecord
 	mu      sync.Mutex
 	handles map[string]*sessionHandle
@@ -220,6 +223,7 @@ func (s *Server) Start() error {
 	if err!=nil { s.mu.Unlock(); listener.Close(); return fmt.Errorf("open security audit: %w",err) }
 	s.auditFile=audit
 	s.listener = listener
+	s.startedAt=time.Now()
 	s.auditLocked(nil,"daemon_start","success")
 	s.mu.Unlock()
 	go s.monitorManaged()
@@ -478,9 +482,13 @@ func (s *Server) prepareShutdown(force bool) Response {
 func (s *Server) handleDaemonStatus() Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping, AuditFailed:s.auditFailed}
+	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping, AuditFailed:s.auditFailed, Configuration:s.configuration, Build:s.build}
+	if !s.startedAt.IsZero() { at:=s.startedAt; status.StartedAt=&at; status.UptimeSeconds=int64(time.Since(at).Seconds()) }
 	for _,t:=range s.tasks { if taskActive(t.status.State) { status.ActiveTasks++ } }
 	for _, h := range s.handles {
+		if h.agentBusy { status.ActiveOperations++ }
+		if h.managed!=nil && h.agentPoisoned && h.state==StateRunning { status.UncertainSessions++ }
+		if h.cmd!=nil && (h.state==StateStopped || h.transportLost) { status.PendingLauncherCleanup++ }
 		if h.state == StateRunning {
 			status.ActiveSessions++
 		} else {
