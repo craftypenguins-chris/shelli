@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -44,6 +45,13 @@ func (s *safeStream) render(data []byte, final bool) []byte {
 		buf=buf[n:]
 	}
 	return out
+}
+
+// Normalize PTY CRLF to LF for ordinary text output; never emit standalone
+// carriage returns, escape sequences, C1 controls or Unicode format controls.
+// JSON responses keep the existing machine-readable string representation.
+func safeTerminalText(value string) string {
+	return safeTaskText([]byte(strings.ReplaceAll(value,"\r\n","\n")))
 }
 
 func safeTaskText(data []byte) string {
