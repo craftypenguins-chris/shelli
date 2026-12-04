@@ -60,6 +60,16 @@ if "$bin" daemon restart --force --apply-config; then
   echo "FAIL: invalid configuration did not prevent restart" >&2; exit 1
 fi
 status | grep -q '"active_sessions": 1'
+mkdir -m 755 "$TMPDIR/unsafe-data"
+python3 - "$SHELLI_DAEMON_CONFIG" "$TMPDIR/unsafe-data" <<'PY'
+import json,sys
+with open(sys.argv[1],"w") as f:
+    json.dump({"data_dir":sys.argv[2]},f)
+PY
+if "$bin" daemon restart --force --apply-config; then
+  echo "FAIL: unsafe data directory did not prevent restart" >&2; exit 1
+fi
+status | grep -q '"active_sessions": 1'
 printf '{"stopped_ttl":"2h"}\n' > "$SHELLI_DAEMON_CONFIG"
 "$bin" daemon restart --force --apply-config
 "$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["config_match"]=="same"; assert r["daemon"]["configuration"]["settings"]["stopped_ttl_seconds"]==7200'
