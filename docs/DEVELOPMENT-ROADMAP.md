@@ -407,8 +407,8 @@ filesystem transactions, and comprehensive terminal sanitization remain pending.
 ### Phase 5 implementation sequence
 
 - 5A: startup readiness, auth hints, bounded instance-pinned wait-and-bind,
-  transport closure and launcher exit metadata. Implemented; validation pending.
-- 5B: explicit stopped-session replacement, recovery and cleanup.
+  transport closure and launcher exit metadata. Full regression passed on 2026-12-04 (17 suites, 98.5s; checkout commit not independently verified).
+- 5B: guarded stopped-session replacement with private history archive, instance-pinned stop/kill, bounded abandoned startup and disconnected launcher cleanup. Existing saved-ancestor recovery retained; no arbitrary rebind. Implemented, validation pending.
 - 5C: reusable connection profiles.
 - 5D: daemon version, configuration and diagnostics.
 - 5E: terminal output sanitization and bounded history retention.
@@ -416,3 +416,7 @@ filesystem transactions, and comprehensive terminal sanitization remain pending.
 
 Phase 5A deliberately does not infer network health from an open PTY,
 automatically authenticate/reconnect, or terminate a timed-out launcher.
+
+Phase 5B intentionally retains the existing stopped TTL policy, does not
+promise remote process-tree termination, and does not add a general archive
+restore or reader-pinning API. Archive retention and disk limits remain Phase 5E work.
