@@ -455,6 +455,7 @@ func (c *Client) send(req Request) (*Response, error) {
 	if req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-bind-instance" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
+	if req.Action=="shell-exec-default" || req.Action=="shell-exec-guarded-default" { deadline=3600*time.Second+ClientDeadline }
 	conn.SetDeadline(time.Now().Add(deadline))
 
 	req.Version = ProtocolVersion
