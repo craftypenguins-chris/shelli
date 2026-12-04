@@ -124,19 +124,23 @@ func runRead(cmd *cobra.Command, args []string) error {
 	tailLines := readTailFlag
 
 	if blocking {
-		_, startPos, readErr := client.Read(name, "all", 0, 0)
+		initial,readErr:=client.ReadChunk(name,daemon.ReadModeAll,"",0,0)
+		startPos:=initial.Position
 		if readErr != nil {
 			return readErr
 		}
 
 		output, pos, err = wait.ForOutput(
-			func() (string, int, error) { return client.Read(name, "all", 0, 0) },
+			func() (string,int,error) {
+				chunk,err:=client.ReadChunk(name,daemon.ReadModeAll,"",0,0)
+				if err==nil && chunk.DroppedBytes!=initial.DroppedBytes { err=fmt.Errorf("history evicted during blocking read; use read --cursor or --follow") }
+				return chunk.Output,chunk.Position,err
+			},
 			wait.Config{
 				Pattern:       readWaitFlag,
 				SettleMs:      readSettleFlag,
 				TimeoutSec:    readTimeoutFlag,
 				StartPosition: startPos,
-				SizeFunc:      func() (int, error) { return client.Size(name) },
 			},
 		)
 		if err == nil {
