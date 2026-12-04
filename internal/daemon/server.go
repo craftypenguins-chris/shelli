@@ -419,7 +419,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleMachineProbe(req)
 	case "task-cancel", "task-input":
 		resp = s.handleTaskControl(req)
-	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded":
+	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded", "task-start-default", "task-start-interactive-default", "shell-exec-default", "shell-exec-guarded-default":
 		resp = s.handleShellExec(req)
 	case "send":
 		resp = s.handleSend(req)
