@@ -29,6 +29,7 @@ Use --wait or --settle for blocking read (returns new output).`,
 
 var (
 	readAllFlag       bool
+	readRawFlag bool
 	readHeadFlag      int
 	readTailFlag      int
 	readWaitFlag      string
@@ -43,6 +44,7 @@ var (
 )
 
 func init() {
+	readCmd.Flags().BoolVar(&readRawFlag,"raw",false,"Emit unsanitized output (unsafe for terminals)")
 	readCmd.Flags().BoolVar(&readAllFlag, "all", false, "Read all output from session start")
 	readCmd.Flags().IntVar(&readHeadFlag, "head", 0, "Return first N lines of buffer")
 	readCmd.Flags().IntVar(&readTailFlag, "tail", 0, "Return last N lines of buffer")
@@ -59,6 +61,7 @@ func init() {
 
 func runRead(cmd *cobra.Command, args []string) error {
 	name := args[0]
+	if readRawFlag && (readJsonFlag || readStripAnsiFlag) { return fmt.Errorf("--raw cannot be combined with --json or --strip-ansi") }
 
 	hasWait := readWaitFlag != ""
 	hasSettle := readSettleFlag > 0
@@ -179,8 +182,8 @@ func runRead(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Println(string(data))
 	} else {
-		if dropped>0 { fmt.Fprintf(os.Stderr,"shelli: %d unread history bytes evicted\n",dropped) }
-		fmt.Print(output)
+		if dropped>0 { fmt.Fprintf(os.Stderr,"shelli: %d history bytes evicted\n",dropped) }
+		if readRawFlag { fmt.Print(output) } else { fmt.Print(safeTerminalText(output)) }
 	}
 
 	return nil
@@ -213,7 +216,7 @@ func runReadSnapshot(name string) error {
 		}
 		fmt.Println(string(data))
 	} else {
-		fmt.Print(output)
+		if readRawFlag { fmt.Print(output) } else { fmt.Print(safeTerminalText(output)) }
 	}
 
 	return nil
@@ -257,7 +260,7 @@ func runReadFollow(name string) error {
 				if readStripAnsiFlag {
 					output = vterm.StripDefault(output)
 				}
-				fmt.Print(output)
+				if readRawFlag { fmt.Print(output) } else { fmt.Print(safeTerminalText(output)) }
 			}
 		}
 	}
