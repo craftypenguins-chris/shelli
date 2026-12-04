@@ -181,5 +181,5 @@ func resolveDaemonSettings(cmd *cobra.Command) (daemon.DaemonConfiguration,error
 	}
 	if cmd.Flags().Changed("max-output") { s.MaxOutputBytes,err=parseSize(daemonMaxOutputFlag); if err!=nil { return cfg,err } }
 	if cmd.Flags().Changed("stopped-ttl") { s.StoppedTTLSeconds,err=daemon.ParseStoppedTTL(daemonStoppedTTLFlag); if err!=nil { return cfg,err } }
-	return cfg,s.Validate()
+	return cfg,cfg.CheckPaths()
 }
