@@ -33,19 +33,7 @@ func (s *MemoryStorage) Append(session string, data []byte) error {
 	if s.maxOutputSize > 0 && len(s.outputs[session]) > s.maxOutputSize {
 		excess := len(s.outputs[session]) - s.maxOutputSize
 		s.outputs[session] = s.outputs[session][excess:]
-		if meta, ok := s.metas[session]; ok {
-			n:=int64(excess)
-			meta.OutputDropped+=n
-			meta.ReadDropped+=max(0,n-meta.ReadPos)
-			meta.ReadPos=max(0,meta.ReadPos-n)
-			for k,v:=range meta.Cursors {
-				if lost:=max(0,n-v); lost>0 {
-					if meta.CursorDropped==nil { meta.CursorDropped=make(map[string]int64) }
-					meta.CursorDropped[k]+=lost
-				}
-				meta.Cursors[k]=max(0,v-n)
-			}
-		}
+		if meta,ok:=s.metas[session]; ok { recordHistoryEviction(meta,int64(excess)) }
 	}
 
 	return nil
