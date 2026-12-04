@@ -85,4 +85,16 @@ printf '{"backend":"memory","max_output_bytes":4096}\n' > "$SHELLI_DAEMON_CONFIG
 "$bin" create memory-test --cmd 'bash --noprofile --norc -i'
 "$bin" daemon doctor --json | python3 -c 'import json,sys; r=json.load(sys.stdin); s=r["daemon"]["configuration"]["settings"]; assert r["config_match"]=="same" and s["backend"]=="memory" and s["max_output_bytes"]==4096'
 "$bin" kill memory-test
-echo "PASS: isolated daemon lifecycle, configuration, restart guards and diagnostics"
+"$bin" daemon stop
+printf '{"backend":"file","file_history_bytes":4096}\n' > "$SHELLI_DAEMON_CONFIG"
+"$bin" create history-test --cmd 'bash --noprofile --norc -i'
+# Never emit active control bytes to the actual test terminal.
+"$bin" exec history-test --shell 'printf "\033]52;c;fixture\007\033[6n"' | python3 -c 'import sys; d=sys.stdin.buffer.read(); assert b"\x1b" not in d and b"\x07" not in d and b"\\x1b" in d and b"\\x07" in d,repr(d)'
+"$bin" exec history-test --shell --raw 'printf "\033]52;c;fixture\007"' | python3 -c 'import sys; d=sys.stdin.buffer.read(); assert d==b"\x1b]52;c;fixture\x07",repr(d)'
+"$bin" read history-test --cursor slow --json >/dev/null
+"$bin" exec history-test --shell 'head -c 20000 /dev/zero | tr "\000" x; printf HISTORY-END' >/dev/null
+"$bin" read history-test --all --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["position"]<=4096 and r["dropped_bytes"]>0 and "HISTORY-END" in r["output"],r["position"]'
+"$bin" read history-test --cursor slow --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["dropped_bytes"]>0'
+"$bin" info history-test --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["bytes_buffered"]<=4096 and r["output_dropped"]>0'
+"$bin" kill history-test
+echo "PASS: isolated daemon lifecycle, config, safe rendering and bounded file history"
