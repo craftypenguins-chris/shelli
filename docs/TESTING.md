@@ -123,3 +123,9 @@ Phase 4E full regression passed (17 suites, 131.5s). Phase 5A adds startup
 readiness, instance-pinned wait/bind, timeout and launcher-loss regression
 coverage. The existing managed-context suite exercises the new CLI locally
 and over Teleport. Phase 5A full validation is pending.
+
+Phase 5A reported full regression passed (17 suites, 98.5s). Phase 5B
+extends managed-context locally and over Teleport with stopped replacement,
+archive verification, fresh identity and stale stop/kill checks. Go tests
+cover binary archive preservation in both storage backends and startup
+cleanup admission. New tests await full runtime validation.
