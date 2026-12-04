@@ -172,7 +172,7 @@ expect_fail "$bin" exec "$b" --shell --expect-context "$tb" 'printf MUST_NOT_RUN
 [[ $("$bin" exec "$b" --shell 'printf healthy') == healthy ]] || fail "replacement not healthy"
 printf '%s' "$new_status" | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["profile"]["name"]=="fixture" and r["profile"]["execution_timeout"]==37'
 task=$("$bin" exec "$b" --shell --detach 'printf profile-default')
-"$bin" task status "$task" --json | python3 -c 'import sys,json; assert json.load(sys.stdin)["timeout_sec"]==37'
+"$bin" task status "$task" --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["timeout_seconds"]==37, "unexpected task timeout: %r" % r["timeout_seconds"]'
 "$bin" task wait "$task"
 echo "PASS: profile replacement, private archive, independent identity and default timeout"
 echo "All managed-context integration tests passed."
