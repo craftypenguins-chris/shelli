@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func (s DaemonSettings) Validate() error {
 	if s.Backend!="file" && s.Backend!="memory" { return fmt.Errorf("backend must be file or memory") }
 	if s.MaxOutputBytes<1 || s.MaxOutputBytes>1024*1024*1024 { return fmt.Errorf("max_output_bytes must be 1–1073741824") }
 	if s.StoppedTTLSeconds<0 || s.StoppedTTLSeconds>365*86400 { return fmt.Errorf("stopped TTL must be between zero and 365 days") }
-	if !filepath.IsAbs(s.DataDir) || (s.LogFile!="" && !filepath.IsAbs(s.LogFile)) { return fmt.Errorf("daemon data and log paths must be absolute") }
+	if strings.ContainsAny(s.DataDir+s.LogFile,"\x00\r\n") || !filepath.IsAbs(s.DataDir) || (s.LogFile!="" && !filepath.IsAbs(s.LogFile)) { return fmt.Errorf("daemon data and log paths must be absolute") }
 	return nil
 }
 
@@ -130,4 +131,30 @@ func CurrentBuild(version,commit,date string) BuildIdentity {
 
 func WithDaemonConfiguration(cfg DaemonConfiguration,build BuildIdentity) ServerOption {
 	return func(s *Server){ s.configuration=&cfg; s.build=&build }
+}
+
+// CheckPaths is a non-mutating preflight, not a reservation or proof that
+// a subsequent startup will succeed. In particular, disk space, permissions
+// and the config can change after the check.
+func (cfg DaemonConfiguration) CheckPaths() error {
+	s:=cfg.Settings
+	if err:=s.Validate(); err!=nil { return err }
+	if s.Backend=="file" {
+		if err:=validatePrivateDir(s.DataDir); err!=nil {
+			if !os.IsNotExist(err) { return fmt.Errorf("data directory: %w",err) }
+			parent:=filepath.Dir(s.DataDir)
+			for {
+				err=checkAncestors(parent)
+				if err==nil { break }
+				if !os.IsNotExist(err) || parent==filepath.Dir(parent) { return fmt.Errorf("data directory parent: %w",err) }
+				parent=filepath.Dir(parent)
+			}
+		}
+	}
+	if s.LogFile!="" {
+		if filepath.Clean(s.LogFile)==filepath.Clean(cfg.Path) { return fmt.Errorf("log file must not be the daemon configuration file") }
+		if err:=checkAncestors(filepath.Dir(s.LogFile)); err!=nil { return fmt.Errorf("log file parent: %w",err) }
+		if f,err:=OpenPrivateFile(s.LogFile,os.O_RDONLY); err==nil { f.Close() } else if !os.IsNotExist(err) { return fmt.Errorf("log file: %w",err) }
+	}
+	return nil
 }
