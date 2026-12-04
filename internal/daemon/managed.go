@@ -22,6 +22,7 @@ type managedContext struct {
 }
 
 type ManagedStatus struct {
+	HistoryFailed bool `json:"history_failed,omitempty"`
 	Profile *ProfileDefaults `json:"profile,omitempty"`
 	InstanceID string `json:"instance_id"`
 	State string `json:"state"`
@@ -70,6 +71,7 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	if m == nil { return nil }
 	status := &ManagedStatus{Profile:m.profile,InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
 	status.ActiveTask=h.activeTask
+	status.HistoryFailed=h.historyFailed
 	status.Readiness,status.ReadinessHint=readinessState(h)
 	status.StopReason=h.stopReason
 	status.LauncherExitCode=h.launcherExitCode
