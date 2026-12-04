@@ -10,6 +10,7 @@ import (
 
 // All mutable managed state is owned by Server.mu.
 type managedContext struct {
+	profile *ProfileDefaults
 	instance, expectedHost, expectedUser, prompt, token string
 	generation int
 	readyDeadline time.Time
@@ -21,6 +22,7 @@ type managedContext struct {
 }
 
 type ManagedStatus struct {
+	Profile *ProfileDefaults `json:"profile,omitempty"`
 	InstanceID string `json:"instance_id"`
 	State string `json:"state"`
 	Readiness string `json:"readiness"`
@@ -49,7 +51,7 @@ type ManagedStatus struct {
 
 func recoverManaged(meta *SessionMeta) *managedContext {
 	if !meta.Managed { return nil }
-	return &managedContext{instance:meta.InstanceID, expectedHost:meta.ExpectedHost, expectedUser:meta.ExpectedUser}
+	return &managedContext{profile:meta.Profile,instance:meta.InstanceID, expectedHost:meta.ExpectedHost, expectedUser:meta.ExpectedUser}
 }
 
 func managedPromptReady(raw, prompt string) bool {
@@ -66,7 +68,7 @@ func validManagedToken(token, host, user string) bool {
 func managedStatus(h *sessionHandle) *ManagedStatus {
 	m := h.managed
 	if m == nil { return nil }
-	status := &ManagedStatus{InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
+	status := &ManagedStatus{Profile:m.profile,InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
 	status.ActiveTask=h.activeTask
 	status.Readiness,status.ReadinessHint=readinessState(h)
 	status.StopReason=h.stopReason
