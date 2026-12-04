@@ -45,7 +45,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 		for _, s := range sessions {
-			if listDetails && s.Managed!=nil { m:=s.Managed; fmt.Printf("%s\t%s\t%d\t%s@%s\tdepth=%d\tgeneration=%d\t%s\n",s.Name,m.State,s.PID,m.User,m.Hostname,m.Depth,m.Generation,m.ExpiryReason) } else { fmt.Printf("%s\t%s\t%d\t%s\n", s.Name, s.State, s.PID, s.Command) }
+			if listDetails && s.Managed!=nil { m:=s.Managed; fmt.Printf("%s\t%s\t%d\t%s@%s\tdepth=%d\tgeneration=%d\t%s\n",s.Name,m.State,s.PID,safeTerminalText(m.User),safeTerminalText(m.Hostname),m.Depth,m.Generation,m.ExpiryReason) } else { fmt.Printf("%s\t%s\t%d\t%s\n", s.Name, s.State, s.PID, safeTerminalText(s.Command)) }
 		}
 	}
 
