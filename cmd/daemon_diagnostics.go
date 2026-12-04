@@ -19,7 +19,7 @@ type daemonDiagnostic struct {
 func diagnoseDaemon() (daemonDiagnostic,error) {
 	r:=daemonDiagnostic{Client:daemon.CurrentBuild(version,commit,date),BuildMatch:"unknown",ConfigMatch:"unknown",Warnings:[]string{}}
 	cfg,err:=daemon.LoadDaemonConfiguration()
-	if err!=nil { r.Warnings=append(r.Warnings,"desired configuration invalid: "+err.Error()) } else { r.Desired=&cfg }
+	if err!=nil { r.Warnings=append(r.Warnings,"desired configuration invalid: "+err.Error()) } else { r.Desired=&cfg; if err=cfg.CheckPaths(); err!=nil { r.Warnings=append(r.Warnings,"desired startup paths invalid: "+err.Error()) } }
 	s,err:=daemon.NewClient().DaemonStatus()
 	if err!=nil { return r,err }
 	r.Daemon=s
