@@ -135,3 +135,8 @@ extends existing suites with strict profile loading, resolved defaults,
 profile replacement and real privileged default/override checks. OpenSSH
 launcher construction is unit-tested; a real OpenSSH endpoint is not in
 the current integration fixture. Phase 5C full validation pending.
+
+Phase 5C full regression passed (17 suites, 118.8s, d79835c) after fixing the
+integration assertion for timeout_seconds. Phase 5D adds isolated config
+fixtures, schema and permissions tests, live daemon build/config diagnostics,
+restart refusal and configured autostart. Full Phase 5D validation pending.
