@@ -123,6 +123,15 @@ func runFSDownload(session,remote,destination string)(downloadResult,error){
 	defer os.Remove(f.Name())
 	defer f.Close()
 	h:=sha256.New()
+	if fsBackend==daemon.FSBackendArmored {
+		left:=int(time.Until(deadline).Seconds())
+		if left<1 { return result,fmt.Errorf("download deadline exceeded") }
+		bulk,e:=client.FilesystemDownload(session,req,int(initial.Metadata.Size),left,fsGuard())
+		if e!=nil { return result,e }
+		if bulk.Metadata==nil || *bulk.Metadata!=*initial.Metadata { return result,fmt.Errorf("CONFLICT: download metadata changed") }
+		if _,e=io.MultiWriter(f,h).Write(bulk.Data); e!=nil { return result,e }
+		if bulk.SHA256!=hex.EncodeToString(h.Sum(nil)) { return result,fmt.Errorf("INTEGRITY: download checksum mismatch") }
+	} else {
 	for offset:=int64(0); offset<initial.Metadata.Size; {
 		req.Operation="read"
 		req.Offset=offset
@@ -136,8 +145,9 @@ func runFSDownload(session,remote,destination string)(downloadResult,error){
 	req.Operation="checksum"; req.Offset=0; req.Length=0
 	final,err:=call(req)
 	if err!=nil { return result,err }
+	if final.SHA256!=hex.EncodeToString(h.Sum(nil)) { return result,fmt.Errorf("CONFLICT: remote checksum differs from download") }
+	}
 	digest:=hex.EncodeToString(h.Sum(nil))
-	if final.SHA256!=digest { return result,fmt.Errorf("CONFLICT: remote checksum differs from download") }
 	if err=f.Sync(); err!=nil { return result,err }
 	if err=f.Close(); err!=nil { return result,err }
 	// Same-directory hard link provides atomic no-replace publication,
