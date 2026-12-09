@@ -92,18 +92,23 @@ func (r FSRequest) validate() error {
 const fsStatFormat="%f|%s|%u|%g|%d|%i|%y|%z"
 const fsErrorHelper="e(){ builtin printf 'ERR\\000%s\\000' \"$1\"; exit 0; }; "
 const fsPathChecks="q=${p%/*}; while [[ -n $q ]]; do [[ ! -L $q ]] || e SYMLINK; q=${q%/*}; done; "
-const fsStatHelper="m(){ command stat --printf '"+fsStatFormat+"' -- \"$p\"; }; "
+// Ubuntu 25.10+ may default to Rust coreutils, whose dd can reject
+// non-UTF-8 argv. Select the co-installed GNU tools without changing PATH
+// or the host provider. Ordinary GNU installations use their usual names.
+const fsTools="D=dd; S=stat; [[ ! -x /usr/bin/gnudd ]] || D=/usr/bin/gnudd; [[ ! -x /usr/bin/gnustat ]] || S=/usr/bin/gnustat; "
+const fsGNUReadCheck="v=$(command \"$D\" --version) || e UNSUPPORTED; case $v in 'dd (coreutils)'*|'dd (GNU coreutils)'*) ;; *) e UNSUPPORTED;; esac; "
+const fsStatHelper="m(){ command \"$S\" --printf '"+fsStatFormat+"' -- \"$p\"; }; "
 
 func fsProducer(r FSRequest) (string,error) {
 	if err:=r.validate(); err!=nil { return "",err }
 	if r.Operation=="capabilities" {
-		return "( "+fsErrorHelper+"command stat --printf '%f' -- / >/dev/null && command stat -f -c %T -- / >/dev/null && command find -P / -maxdepth 0 -printf '%y\\000%f\\000' >/dev/null && command dd if=/dev/null iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=0 count=0 status=none >/dev/null && command sha256sum </dev/null >/dev/null && command base64 -w0 </dev/null >/dev/null || e UNSUPPORTED; builtin printf 'OK\\000GNU\\000' )",nil
+		return "( "+fsErrorHelper+fsTools+fsGNUReadCheck+"command \"$S\" --printf '%f' -- / >/dev/null && command \"$S\" -f -c %T -- / >/dev/null && command find -P / -maxdepth 0 -printf '%y\\000%f\\000' >/dev/null && command \"$D\" if=/dev/null iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=0 count=0 status=none >/dev/null && command sha256sum </dev/null >/dev/null && command base64 -w0 </dev/null >/dev/null || e UNSUPPORTED; builtin printf 'OK\\000GNU\\000' )",nil
 	}
-	pre:="( "+fsErrorHelper+"p="+bashQuote(string(r.Path))+"; "+fsPathChecks+fsStatHelper+
+	pre:="( "+fsErrorHelper+fsTools+"p="+bashQuote(string(r.Path))+"; "+fsPathChecks+fsStatHelper+
 		"a=$(m) || e NOT_FOUND_OR_DENIED; "
 	ok:="builtin printf 'OK\\000%s\\000' \"$a\""
 	stable:="b=$(m) && [[ $a == \"$b\" ]] || e CONFLICT; "
-	fscheck:="t=$(command stat -f -c %T -- \"$p\") || e NOT_FOUND_OR_DENIED; case $t in proc|sysfs|devpts|devtmpfs|debugfs|tracefs|securityfs|cgroup*|bpf|configfs|nsfs|mqueue|fusectl|autofs) e UNSUPPORTED_PATH;; esac; "
+	fscheck:="t=$(command \"$S\" -f -c %T -- \"$p\") || e NOT_FOUND_OR_DENIED; case $t in proc|sysfs|devpts|devtmpfs|debugfs|tracefs|securityfs|cgroup*|bpf|configfs|nsfs|mqueue|fusectl|autofs) e UNSUPPORTED_PATH;; esac; "
 	switch r.Operation {
 	case "stat":
 		return pre+ok+" )",nil
@@ -112,13 +117,13 @@ func fsProducer(r FSRequest) (string,error) {
 			"x=$(command find -P \"$p\" -mindepth 1 -maxdepth 1 -printf '%y\\000%f\\000' | command head -c 65537 | command base64 -w0) || e LIST_FAILED; "+
 			stable+ok+"; builtin printf '%s' \"$x\" | command base64 -d )",nil
 	case "read","checksum":
-		pre+="[[ ! -L $p && -f $p ]] || e NOT_REGULAR; "+fscheck+
+		pre+="[[ ! -L $p && -f $p ]] || e NOT_REGULAR; "+fscheck+fsGNUReadCheck+
 			"n=${a#*|}; n=${n%%|*}; [[ $n =~ ^[0-9]+$ && $n -le 1048576 ]] || e TOO_LARGE; "
 		if r.Operation=="read" {
-			pre+=fmt.Sprintf("x=$(command dd if=\"$p\" iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=%d count=%d status=none | command base64 -w0) || e READ_FAILED; ",r.Offset,r.Length)
+			pre+=fmt.Sprintf("x=$(command \"$D\" if=\"$p\" iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=%d count=%d status=none | command base64 -w0) || e READ_FAILED; ",r.Offset,r.Length)
 			return pre+stable+ok+"; builtin printf '%s' \"$x\" | command base64 -d )",nil
 		}
-		return pre+"x=$(command dd if=\"$p\" iflag=count_bytes,fullblock,nofollow,nonblock count=1048577 status=none | command sha256sum) || e READ_FAILED; "+stable+ok+"; builtin printf '%s' \"${x%% *}\" )",nil
+		return pre+"x=$(command \"$D\" if=\"$p\" iflag=count_bytes,fullblock,nofollow,nonblock count=1048577 status=none | command sha256sum) || e READ_FAILED; "+stable+ok+"; builtin printf '%s' \"${x%% *}\" )",nil
 	}
 	return "",fmt.Errorf("UNSUPPORTED_OPERATION")
 }
