@@ -332,6 +332,7 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	FS *FSRequest `json:"fs,omitempty"`
 	ProfileName string `json:"profile_name,omitempty"`
 	Profile *ConnectionProfile `json:"profile,omitempty"`
 	TaskID string `json:"task_id,omitempty"`
@@ -423,6 +424,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleTask(req)
 	case "machine-probe":
 		resp = s.handleMachineProbe(req)
+	case "filesystem-readonly":
+		resp = s.handleFilesystem(req)
 	case "task-cancel", "task-input":
 		resp = s.handleTaskControl(req)
 	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded", "task-start-default", "task-start-interactive-default", "shell-exec-default", "shell-exec-guarded-default":
