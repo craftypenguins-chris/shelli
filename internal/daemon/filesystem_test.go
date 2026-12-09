@@ -1,0 +1,82 @@
+package daemon
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestFilesystemRequestValidation(t *testing.T) {
+	for _,p:=range []string{"","relative","/tmp/../etc/passwd","/tmp//x","/tmp/x/","/tmp/\x00x","/proc/self/status","/sys/kernel","/dev/null","/"+strings.Repeat("x",512)} {
+		if _,err:=fsProducer(FSRequest{Operation:"stat",Path:[]byte(p)}); err==nil { t.Fatalf("invalid path accepted: %q",p) }
+	}
+	for _,r:=range []FSRequest{
+		{Operation:"write",Path:[]byte("/tmp/file")},
+		{Operation:"read",Path:[]byte("/tmp/file"),Offset:-1},
+		{Operation:"read",Path:[]byte("/tmp/file"),Length:MaxFSRead+1},
+		{Operation:"stat",Path:[]byte("/tmp/file"),ExpectedGeneration:1},
+	} {
+		if _,err:=fsProducer(r); err==nil { t.Fatalf("invalid request accepted: %+v",r) }
+	}
+}
+
+func TestFilesystemManagedRead(t *testing.T) {
+	dir:=privateTestDir(t)
+	name:=filepath.Join(dir,"weird ' ; $(printf nope)\n\xff")
+	want:=make([]byte,MaxFSRead+1024)
+	for i:=range want { want[i]=byte(i) }
+	if err:=os.WriteFile(name,want,0600); err!=nil { t.Fatal(err) }
+	if err:=os.WriteFile(filepath.Join(dir,"empty"),nil,0600); err!=nil { t.Fatal(err) }
+	if err:=os.Symlink(name,filepath.Join(dir,"link")); err!=nil { t.Fatal(err) }
+	host,user:=managedIdentity(t)
+	c,cleanup:=setupTestServer(t)
+	defer cleanup()
+	session:="fs-fixture"
+	initial:=createManaged(t,c,session,host,user,"")
+	waitManagedPrompt(t,c,session,initial)
+	if _,err:=c.Filesystem(session,FSRequest{Operation:"capabilities"},5,ShellGuard{}); err==nil { t.Fatal("unbound filesystem accepted") }
+	initial,err:=c.BindContext(session,5)
+	if err!=nil { t.Fatal(err) }
+	guard:=ShellGuard{Context:initial.Token}
+	call:=func(r FSRequest)(FSResult,error){ return c.Filesystem(session,r,10,guard) }
+	if _,err=call(FSRequest{Operation:"capabilities"}); err!=nil { t.Fatal(err) }
+	before,_,err:=c.Read(session,"all",0,0)
+	if err!=nil { t.Fatal(err) }
+	meta,err:=call(FSRequest{Operation:"stat",Path:[]byte(name)})
+	if err!=nil || meta.Metadata==nil || meta.Metadata.Size!=int64(len(want)) || meta.Metadata.Mode!=0600 || meta.Metadata.Type!="file" { t.Fatalf("stat: %+v %v",meta.Metadata,err) }
+	req:=FSRequest{Operation:"read",Path:[]byte(name),Length:MaxFSRead,ExpectedVersion:meta.Metadata.Version,ExpectedInstance:meta.InstanceID,ExpectedGeneration:meta.ContextGeneration}
+	first,err:=call(req)
+	if err!=nil || first.EOF || !bytes.Equal(first.Data,want[:MaxFSRead]) { t.Fatalf("first range: %v",err) }
+	req.Offset=MaxFSRead
+	last,err:=call(req)
+	if err!=nil || !last.EOF || !bytes.Equal(last.Data,want[MaxFSRead:]) { t.Fatalf("last range: %v",err) }
+	req.Offset=int64(len(want)+1)
+	eof,err:=call(req)
+	if err!=nil || !eof.EOF || len(eof.Data)!=0 { t.Fatalf("EOF: %v",err) }
+	req.Operation="checksum"; req.Offset=0; req.Length=0
+	hash,err:=call(req)
+	if err!=nil || hash.SHA256!=fmt.Sprintf("%x",sha256.Sum256(want)) { t.Fatalf("checksum: %v",err) }
+	list,err:=call(FSRequest{Operation:"ls",Path:[]byte(dir)})
+	if err!=nil { t.Fatal(err) }
+	found:=false
+	for _,entry:=range list.Entries { if string(entry.Name)==filepath.Base(name) && entry.Type=="file" { found=true } }
+	if !found { t.Fatal("byte filename not preserved") }
+	empty,err:=call(FSRequest{Operation:"read",Path:[]byte(filepath.Join(dir,"empty")),Length:10})
+	if err!=nil || !empty.EOF || len(empty.Data)!=0 { t.Fatalf("empty: %v",err) }
+	link,err:=call(FSRequest{Operation:"stat",Path:[]byte(filepath.Join(dir,"link"))})
+	if err!=nil || link.Metadata.Type!="symlink" { t.Fatalf("lstat: %v",err) }
+	if _,err=call(FSRequest{Operation:"read",Path:[]byte(filepath.Join(dir,"link")),Length:10}); err==nil { t.Fatal("symlink followed") }
+	req.ExpectedGeneration++
+	if _,err=call(req); err==nil || !strings.Contains(err.Error(),"CONTEXT_MISMATCH") { t.Fatalf("generation mismatch: %v",err) }
+	req.ExpectedGeneration--
+	if err=os.WriteFile(name,[]byte("changed"),0600); err!=nil { t.Fatal(err) }
+	if _,err=call(req); err==nil || !strings.Contains(err.Error(),"CONFLICT") { t.Fatalf("version conflict: %v",err) }
+	after,_,err:=c.Read(session,"all",0,0)
+	if err!=nil || before!=after { t.Fatal("filesystem exchange leaked to ordinary history") }
+	out,err:=c.ShellExec(session,"printf healthy",5)
+	if err!=nil || out.Output!="healthy" { t.Fatalf("ordinary execution: %v",err) }
+}
