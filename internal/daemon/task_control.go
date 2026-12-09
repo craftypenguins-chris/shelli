@@ -43,6 +43,7 @@ func (s *Server) handleTaskControl(req Request) Response {
 	if cancel {
 		input="\x03"
 	} else {
+		if s.operationPolicy().DenyInteractive { return s.denyPolicyLocked(h,"interactive_denied") }
 		s.refreshManagedLocked(h,time.Now())
 		if h.managed.expiryReason!="" { return Response{Error:"privilege expired; new task input denied"} }
 		if !t.status.Interactive || !t.capture.inputPending || t.capture.inputSequence==0 || t.capture.inputSequence<=t.inputConsumed ||
@@ -53,6 +54,7 @@ func (s *Server) handleTaskControl(req Request) Response {
 		for _,b:=range []byte(input) {
 			if b<32 || b>126 { return Response{Error:"only printable ASCII input is supported; no control bytes or embedded newlines"} }
 		}
+		if !s.admitAuditLocked(h,"task_input") { return Response{Error:"required admission audit unavailable"} }
 		input=fmt.Sprintf("#shelli-%s:%d:%s\n",t.status.ID,req.InputSequence,hex.EncodeToString([]byte(input)))
 		t.inputConsumed=t.capture.inputSequence
 	}
