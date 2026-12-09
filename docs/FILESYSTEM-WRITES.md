@@ -194,3 +194,7 @@ Full validation is still pending; see [raw transport](RAW-MACHINE-TRANSPORT.md).
 
 Phase 7B fully validated at 80f91d4 (17/17 suites, 134.3s, 2026-12-09).
 The inline write API remains unchanged while the T2 armored helper is validated.
+
+## T3B explicit armored write transport
+
+Select `--backend armored-pty-v2` on `fs write`; `inline-gnu` remains the default. Both backends require the same explicit grant, exact context pins and create/replacement expectations. Armored sends the daemon-owned pinned producer in a bounded protocol packet and uses a single append for up to 4096 bytes, removing the physical command-line limit on the producer. Each round retains the transaction lease and verifies terminal restoration. Both return the selected backend in the write receipt. Authorization is checked for each accepted portion of a mutation request; known grant loss before admission can clean up the pinned stage, while uncertainty stops the armored launcher and requires manual inspection in a verified original context. No replay or fallback. The 4 KiB cap and 0600 owned-file metadata policy are intentionally unchanged. This is transport migration, not an expanded write permission or bulk-transfer API. Validation pending.
