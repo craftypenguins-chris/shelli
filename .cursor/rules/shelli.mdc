@@ -137,3 +137,10 @@ metadata and paths; do not work around the denial with raw shell code.
 If OUTCOME_UNKNOWN, stop mutation, inspect the destination and possible
 stage in the original authorized context; never retry or remove an
 unverified stage automatically. No patch/delete or metadata mutation API.
+
+Raw machine transport T1 is experimental and diagnostic-only. Never run
+machine raw-probe against an active production session. It accepts only
+fixed synthetic bytes and requires --disposable. If RAW_TRANSPORT_UNCERTAIN,
+stop using the context; no further typing or fallback into an uncertain
+PTY. Destroy/recreate the disposable session. Existing fs commands remain
+on the inline backend until the new transport is validated and migrated.
