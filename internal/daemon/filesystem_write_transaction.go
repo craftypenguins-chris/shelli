@@ -16,6 +16,11 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if req.WriteFS==nil || req.TimeoutSec<1 || req.TimeoutSec>30 || req.ExpectedInstance=="" || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) || req.ExpectContext=="" { return Response{Error:"INVALID_REQUEST: write requires exact context pins and timeout 1–30 seconds"} }
 	r:=*req.WriteFS
 	if err:=r.validate(); err!=nil { return Response{Error:err.Error()} }
+	armored:=r.Backend==FSBackendArmored
+	if armored!=(req.Action=="filesystem-stream-write") { return Response{Error:"INVALID_REQUEST: write backend/action mismatch"} }
+	backend:=FSBackendInline
+	chunkSize:=fsWriteChunk
+	if armored { backend=FSBackendArmored; chunkSize=MaxFSWriteBytes }
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
 	stagePath:=path.Join(path.Dir(string(r.Path)),".shelli-stage-"+id)
@@ -48,12 +53,19 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	worst:=strings.Repeat("9",20)+":"+strings.Repeat("9",20)
 	stage:=fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-",mode)...)
 	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
-	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
+	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppendSource(armored),fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
 	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
 	for _,frame:=range []struct{name,producer string}{
 		{"stage",stage},{"commit",commit(worst,worst)},{"cleanup",cleanup(worst,worst)},
-		{"append",appendChunk(worst,worst,4096,make([]byte,fsWriteChunk))},
+		{"append",appendChunk(worst,worst,4096,make([]byte,chunkSize))},
 	} {
+		if armored {
+			if _,e:=filesystemArmoredWire(id,frame.producer,req.TimeoutSec,guard); e!=nil {
+				s.mu.Unlock()
+				return Response{Error:fmt.Sprintf("INVALID_REQUEST: armored write %s preflight: %v",frame.name,e)}
+			}
+			continue
+		}
 		n:=len(guardedShellFrame(id,machineCommand(id,frame.producer),guard))
 		if n>3500 {
 			s.mu.Unlock()
@@ -68,7 +80,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	defer func(){
 		if recover()!=nil { safe=false; response=unknown("internal write failure") }
 		s.mu.Lock(); defer s.mu.Unlock()
-		s.filesystemWriter=false; h.agentBusy=false; h.privateFrame=nil
+		s.filesystemWriter=false; h.agentBusy=false; h.privateFrame=nil; h.rawCapture=nil
 		if safe && s.handles[h.name]==h && h.state==StateRunning && !h.transportLost && !childEnded(m) && managedPromptReady(h.terminalTail,active.prompt) {
 			h.privateMode=false
 			s.auditLocked(h,"filesystem_write","verified_return")
@@ -76,6 +88,9 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 			if safe { response=unknown("context changed at release") }
 			h.agentPoisoned=true; m.uncertainReason="filesystem_write_uncertain"
 			s.auditLocked(h,"filesystem_write","uncertain")
+			if armored && s.handles[h.name]==h && h.state==StateRunning {
+				if err:=s.stopSessionLocked(h,"filesystem_write_transport_uncertain"); err!=nil { s.auditLocked(h,"filesystem_write","local_stop_metadata_failed") }
+			}
 		}
 		s.refreshManagedLocked(h,time.Now())
 	}()
@@ -89,6 +104,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		if mutation { allowed=allowed && filesystemGrantActive(h,time.Now()) }
 		s.mu.Unlock()
 		if !allowed { return "",fmt.Errorf("authorization or context no longer valid") }
+		if armored { return s.filesystemArmoredWriteRound(l,guard,active.prompt,producer,mutation,req.TimeoutSec) }
 		out,e:=s.privateRound(ll,rid,machineCommand(rid,producer),guard,active.prompt,maxMachineFrame)
 		if e!=nil || out.GuardRejected || out.ExitCode!=0 { return "",fmt.Errorf("private write round not verified") }
 		v,e:=decodeMachine(rid,out)
@@ -133,7 +149,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		return Response{Error:reason}
 	}
 	for offset:=0;offset<len(r.Data); {
-		end:=min(offset+fsWriteChunk,len(r.Data))
+		end:=min(offset+chunkSize,len(r.Data))
 		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true)
 		if e!=nil { return unknown("stage append not verified") }
 		if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
@@ -149,16 +165,18 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
 	if v!="OK:"+hash || !verify() { return unknown("publication or context return not verified") }
 	safe=true
-	return Response{Success:true,Data:FSWriteResult{OperationID:id,InstanceID:req.ExpectedInstance,ContextGeneration:req.ExpectedGeneration,Size:len(r.Data),SHA256:hash,Created:r.Create}}
+	return Response{Success:true,Data:FSWriteResult{Backend:backend,OperationID:id,InstanceID:req.ExpectedInstance,ContextGeneration:req.ExpectedGeneration,Size:len(r.Data),SHA256:hash,Created:r.Create}}
 }
 
 func (c *Client) FilesystemWrite(name string,r FSWriteRequest,timeout int,guard ShellGuard,instance string,generation int)(FSWriteResult,error) {
 	if err:=r.validate(); err!=nil { return FSWriteResult{},err }
 	if instance=="" || !validMachinePin(instance,generation) || guard.Context=="" || timeout<1 || timeout>30 { return FSWriteResult{},fmt.Errorf("INVALID_REQUEST: exact context pins and timeout required") }
-	resp,err:=c.send(Request{Action:"filesystem-write",Name:name,WriteFS:&r,TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User})
+	action:="filesystem-write"
+	if r.Backend==FSBackendArmored { action="filesystem-stream-write" }
+	resp,err:=c.send(Request{Action:action,Name:name,WriteFS:&r,TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User})
 	if err!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
 	out,err:=decodeTask[FSWriteResult](resp,nil)
 	if err!=nil { return FSWriteResult{},err }
-	if out.InstanceID!=instance || out.ContextGeneration!=generation || out.Size!=len(r.Data) || out.SHA256!=fsWriteHash(r.Data) || out.Created!=r.Create || !taskIDPattern.MatchString(out.OperationID) { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination") }
+	if (r.Backend==FSBackendArmored && out.Backend!=FSBackendArmored) || (r.Backend!=FSBackendArmored && out.Backend!="" && out.Backend!=FSBackendInline) || out.InstanceID!=instance || out.ContextGeneration!=generation || out.Size!=len(r.Data) || out.SHA256!=fsWriteHash(r.Data) || out.Created!=r.Create || !taskIDPattern.MatchString(out.OperationID) { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination") }
 	return out,nil
 }
