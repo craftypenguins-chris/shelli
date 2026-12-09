@@ -334,6 +334,7 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	StreamCancelAfter *int `json:"stream_cancel_after,omitempty"`
 	WriteFS *FSWriteRequest `json:"write_fs,omitempty"`
 	Upload []byte `json:"upload_base64,omitempty"`
 	ExpectedGeneration int `json:"expected_generation,omitempty"`
