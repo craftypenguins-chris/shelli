@@ -64,16 +64,17 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		if err==nil { transactionWire,err=filesystemTransactionWire(id,manifest,req.TimeoutSec,guard) }
 		if err!=nil { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: "+err.Error()} }
 	}
+	if !armored {
 	for _,frame:=range []struct{name,producer string}{
 		{"stage",stage},{"commit",commit(worst,worst)},{"cleanup",cleanup(worst,worst)},
 		{"append",appendChunk(worst,worst,4096,make([]byte,chunkSize))},
 	} {
-		if armored { continue }
 		n:=len(guardedShellFrame(id,machineCommand(id,frame.producer),guard))
 		if n>3500 {
 			s.mu.Unlock()
 			return Response{Error:fmt.Sprintf("INVALID_REQUEST: write %s exceeds private frame limit (%d/3500 bytes)",frame.name,n)}
 		}
+	}
 	}
 	if !s.admitAuditLocked(h,"filesystem_write") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	h.agentBusy=true; h.privateMode=true; s.filesystemWriter=true
