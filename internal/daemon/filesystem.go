@@ -212,10 +212,7 @@ func (s *Server) handleFilesystem(req Request) Response {
 	if req.FS==nil || req.TimeoutSec<1 || req.TimeoutSec>30 { return Response{Error:"INVALID_REQUEST: filesystem timeout 1–30 seconds required"} }
 	producer,err:=fsProducer(*req.FS)
 	if err!=nil { return Response{Error:err.Error()} }
-	if req.FS.Backend==FSBackendArmored {
-		req.Action="filesystem-stream-readonly"
-		return s.handleRawProbe(req)
-	}
+	if req.FS.Backend==FSBackendArmored { return Response{Error:"INVALID_REQUEST: armored backend requires its own RPC action"} }
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
 	resp:=s.runMachine(req,id,producer)
@@ -229,7 +226,9 @@ func (s *Server) handleFilesystem(req Request) Response {
 func (c *Client) Filesystem(name string,req FSRequest,timeout int,guard ShellGuard) (FSResult,error) {
 	if err:=req.validate(); err!=nil { return FSResult{},err }
 	if timeout<1 || timeout>30 { return FSResult{},fmt.Errorf("INVALID_REQUEST: timeout 1–30 seconds required") }
-	m,err:=decodeTask[MachineResult](c.send(Request{Action:"filesystem-readonly",Name:name,FS:&req,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
+	action:="filesystem-readonly"
+	if req.Backend==FSBackendArmored { action="filesystem-stream-readonly" }
+	m,err:=decodeTask[MachineResult](c.send(Request{Action:action,Name:name,FS:&req,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
 	if err!=nil { return FSResult{},err }
 	return decodeFS(req,m)
 }
