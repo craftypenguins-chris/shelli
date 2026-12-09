@@ -50,9 +50,15 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
 	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
 	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
-	fits:=func(p string)bool { return len(guardedShellFrame(id,machineCommand(id,p),guard))<=3500 }
-	if !fits(stage) || !fits(commit(worst,worst)) || !fits(cleanup(worst,worst)) || !fits(appendChunk(worst,worst,4096,make([]byte,fsWriteChunk))) {
-		s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: write exceeds private frame limit"}
+	for _,frame:=range []struct{name,producer string}{
+		{"stage",stage},{"commit",commit(worst,worst)},{"cleanup",cleanup(worst,worst)},
+		{"append",appendChunk(worst,worst,4096,make([]byte,fsWriteChunk))},
+	} {
+		n:=len(guardedShellFrame(id,machineCommand(id,frame.producer),guard))
+		if n>3500 {
+			s.mu.Unlock()
+			return Response{Error:fmt.Sprintf("INVALID_REQUEST: write %s exceeds private frame limit (%d/3500 bytes)",frame.name,n)}
+		}
 	}
 	if !s.admitAuditLocked(h,"filesystem_write") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	h.agentBusy=true; h.privateMode=true; s.filesystemWriter=true
