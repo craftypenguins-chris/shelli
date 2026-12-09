@@ -118,3 +118,7 @@ regression remains mandatory. The selected backend is still inline-gnu.
 Phase 6 full regression passed at 4c2d954 on 2026-12-09 (17 suites, 113.6s).
 See [Phase 7A](FILESYSTEM-WRITES.md) for the private outbound diagnostic
 and ephemeral write grants. No actual remote mutation API yet.
+
+Phase 7B adds an explicitly authorized, separate bounded write API. See
+[Filesystem writes](FILESYSTEM-WRITES.md#phase-7b--staged-write-mvp-validation-pending).
+Read-only API behavior and limits are unchanged. Phase 7B validation pending.
