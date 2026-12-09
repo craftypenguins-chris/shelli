@@ -126,37 +126,49 @@ if not samepath(stage,os.fstat(f)): fail("STAGE_CHANGED")
 os.unlink(stage,dir_fd=d)
 print("OK",end="")
 `
+// Select a publication script at construction time. A replacement
+// never includes the create-only branch and vice versa. Keep the final
+// old-file verification and publication in the same remote command.
 const fsWriteCommit = `
 f=openstage(os.O_RDONLY)
 want=sys.argv[5]
 size=int(sys.argv[6])
 s=os.fstat(f)
 if os.listxattr(f): fail("UNSUPPORTED_METADATA")
-if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("STAGE_CHANGED")
+if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("S`E_CHANGED")
 os.fsync(f)
-if sys.argv[7]!="create":
- try:
-  before=os.stat(leaf,dir_fd=d,follow_symlinks=False)
-  if not private(before): fail("UNSUPPORTED_METADATA")
-  old=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
- except OSError: fail("CONFLICT")
- o=os.fstat(old)
- if signature(o)!=signature(before): fail("CONFLICT")
- if not private(o) or o.st_gid!=s.st_gid or os.listxattr(old): fail("UNSUPPORTED_METADATA")
- raw=subprocess.check_output([S,"-L","--printf","%f|%s|%u|%g|%d|%i|%y|%z","--","/proc/self/fd/%d"%old],pass_fds=(old,))
- prefix=sys.argv[8].encode("ascii")
- version=hashlib.sha256(prefix+p+raw).hexdigest()
- if version!=sys.argv[9] or digest(old,1048576)[0]!=sys.argv[10] or not samepath(leaf,o) or signature(os.fstat(old))!=signature(o): fail("CONFLICT")
- if os.listxattr(old): fail("UNSUPPORTED_METADATA")
-if not samepath(stage,s): fail("STAGE_CHANGED")
-# From here a failure may be post-publication. Never report unchanged.
+`
+const fsWriteReplaceChecks = `
 try:
- if sys.argv[7]=="create":
-  try: os.link(stage,leaf,src_dir_fd=d,dst_dir_fd=d,follow_symlinks=False)
-  except FileExistsError: fail("CONFLICT")
-  os.unlink(stage,dir_fd=d)
- else:
-  os.replace(stage,leaf,src_dir_fd=d,dst_dir_fd=d)
+ before=os.stat(leaf,dir_fd=d,follow_symlinks=False)
+ if not private(before): fail("UNSUPPORTED_METADATA")
+ old=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
+except OSError: fail("CONFLICT")
+o=os.fstat(old)
+if signature(o)!=signature(before): fail("CONFLICT")
+if not private(o) or o.st_gid!=s.st_gid or os.listxattr(old): fail("UNSUPPORTED_METADATA")
+raw=subprocess.check_output([S,"-L","--printf","%f|%s|%u|%g|%d|%i|%y|%z","--","/proc/self/fd/%d"%old],pass_fds=(old,))
+prefix=sys.argv[8].encode("ascii")
+version=hashlib.sha256(prefix+p+raw).hexdigest()
+if version!=sys.argv[9] or digest(old,1048576)[0]!=sys.argv[10] or not samepath(leaf,o) or signature(os.fstat(old))!=signature(o): fail("CONFLICT")
+if os.listxattr(old): fail("UNSUPPORTED_METADATA")
+`
+const fsWritePublishCreate = `
+if not samepath(stage,s): fail("S`E_CHANGED")
+try:
+ try: os.link(stage,leaf,src_dir_fd=d,dst_dir_fd=d,follow_symlinks=False)
+ except FileExistsError: fail("CONFLICT")
+ os.unlink(stage,dir_fd=d)
+ os.fsync(d)
+except OSError:
+ print("UNKNOWN",end="")
+ sys.exit(0)
+print("OK:"+want,end="")
+`
+const fsWritePublishReplace = `
+if not samepath(stage,s): fail("S`E_CHANGED")
+try:
+ os.replace(stage,leaf,src_dir_fd=d,dst_dir_fd=d)
  os.fsync(d)
 except OSError:
  print("UNKNOWN",end="")
@@ -164,9 +176,14 @@ except OSError:
 print("OK:"+want,end="")
 `
 
+func fsWriteCommitSource(create bool) string {
+	if create { return fsWriteCommit+fsWritePublishCreate }
+	return fsWriteCommit+fsWriteReplaceChecks+fsWritePublishReplace
+}
+
 func fsWriteProducer(source string,args ...string) string {
 	var buf bytes.Buffer
-	z:=zlib.NewWriter(&buf)
+	z,_:=zlib.NewWriterLevel(&buf,zlib.BestCompression)
 	_,_=z.Write([]byte(fsWriteCommon+source))
 	_ = z.Close()
 	encoded:=base64.StdEncoding.EncodeToString(buf.Bytes())
