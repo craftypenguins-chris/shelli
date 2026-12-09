@@ -96,7 +96,7 @@ const fsPathChecks="q=${p%/*}; while [[ -n $q ]]; do [[ ! -L $q ]] || e SYMLINK;
 // non-UTF-8 argv. Select the co-installed GNU tools without changing PATH
 // or the host provider. Ordinary GNU installations use their usual names.
 const fsTools="D=dd; S=stat; [[ ! -x /usr/bin/gnudd ]] || D=/usr/bin/gnudd; [[ ! -x /usr/bin/gnustat ]] || S=/usr/bin/gnustat; "
-const fsGNUReadCheck="v=$(command \"$D\" --version) || e UNSUPPORTED; case $v in 'dd (coreutils)'*|'dd (GNU coreutils)'*) ;; *) e UNSUPPORTED;; esac; "
+const fsGNUReadCheck="v=$(command \"$D\" --version) || e UNSUPPORTED; case $v in 'dd (coreutils)'*|'dd (GNU coreutils)'*|'gnudd (coreutils)'*|'gnudd (GNU coreutils)'*) ;; *) e UNSUPPORTED;; esac; "
 const fsStatHelper="m(){ command \"$S\" --printf '"+fsStatFormat+"' -- \"$p\"; }; "
 
 func fsProducer(r FSRequest) (string,error) {
