@@ -97,4 +97,34 @@ printf '{"backend":"file","file_history_bytes":4096}\n' > "$SHELLI_DAEMON_CONFIG
 "$bin" read history-test --cursor slow --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["dropped_bytes"]>0'
 "$bin" info history-test --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["bytes_buffered"]<=4096 and r["output_dropped"]>0'
 "$bin" kill history-test
-echo "PASS: isolated daemon lifecycle, config, safe rendering and bounded file history"
+"$bin" daemon stop
+printf '{"audit_required":true,"audit_max_bytes":4096,"policy":{"require_guarded":true,"deny_sudo":true,"deny_docker":true,"deny_interactive":true,"max_sessions":2,"max_active_operations":1,"max_exec_seconds":10,"max_task_seconds":10,"max_context_depth":1}}\n' > "$SHELLI_DAEMON_CONFIG"
+expect_denied() {
+  local msg
+  if msg=$("$@" 2>&1); then echo "FAIL: policy unexpectedly permitted operation" >&2; exit 1; fi
+  [[ $msg == *"operation policy denied"* ]] || { echo "FAIL: unexpected denial: $msg" >&2; exit 1; }
+}
+expect_denied "$bin" create policy-legacy
+for name in policy-a policy-b; do
+  "$bin" create "$name" --guarded --expect-host "$(hostname)" --expect-user "$(id -un)"
+  "$bin" context "$name" --wait-ready --bind --timeout 10 >/dev/null
+done
+expect_denied "$bin" create policy-c --guarded --expect-host "$(hostname)" --expect-user "$(id -un)"
+expect_denied "$bin" exec policy-a --shell --timeout 11 'printf MUST_NOT_RUN'
+expect_denied "$bin" exec policy-a --shell --detach --timeout 11 'printf MUST_NOT_RUN'
+expect_denied "$bin" exec policy-a --shell --interactive --detach --timeout 5 'printf MUST_NOT_RUN'
+# Docker denial is checked before any Docker probe. sudo may reject root
+# independently, so exercise it only with a non-root initial identity.
+expect_denied "$bin" enter policy-a --docker fixture --timeout 5
+if [[ $(id -u) != 0 ]]; then expect_denied "$bin" enter policy-a --sudo --timeout 5; fi
+"$bin" enter policy-a --shell --timeout 5
+expect_denied "$bin" enter policy-a --shell --timeout 5
+"$bin" leave policy-a --timeout 5
+job=$("$bin" exec policy-a --shell --detach --timeout 8 'sleep 2; printf finished')
+expect_denied "$bin" exec policy-b --shell --timeout 5 'printf MUST_NOT_RUN'
+"$bin" task wait "$job" >/dev/null
+[[ $("$bin" exec policy-b --shell --timeout 5 'printf healthy') == healthy ]]
+"$bin" daemon status --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["audit_required"] and not r.get("audit_failed",False); assert r["configuration"]["settings"]["policy"]["max_sessions"]==2'
+"$bin" kill policy-a
+"$bin" kill policy-b
+echo "PASS: isolated daemon lifecycle, retention, rendering, policy admission and audit"
