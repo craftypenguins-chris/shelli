@@ -7,6 +7,7 @@ import (
 // OperationPolicy controls admission to Shelli APIs. It is not a sandbox
 // for the arbitrary shell code or local OS identity admitted by those APIs.
 type OperationPolicy struct {
+	AllowFilesystemWrites bool `json:"allow_filesystem_writes"`
 	RequireGuarded bool `json:"require_guarded"`
 	DenySudo bool `json:"deny_sudo"`
 	DenyDocker bool `json:"deny_docker"`
