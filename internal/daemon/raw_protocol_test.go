@@ -134,3 +134,18 @@ for mode in ("malformed","timeout"):
 	cmd:=exec.Command("python3","-I","-S","-c",driver,rawProbeHelper)
 	if out,err:=cmd.CombinedOutput(); err!=nil { t.Fatalf("helper restoration fixture: %v %s",err,out) }
 }
+
+// Keep all 256 values (including Docker's usual Ctrl-P Ctrl-Q).
+// Check the actual header and body, not only the synthetic fixture.
+func TestRawProbeDockerDetachReservation(t *testing.T) {
+	id:=strings.Repeat("a",32)
+	for _,size:=range []int{0,256,MaxRawProbe} {
+		p,q,err:=rawProbePackets(id,size)
+		if err!=nil { t.Fatal(err) }
+		if len(p)!=rawHeaderSize+size || len(q)!=rawHeaderSize { t.Fatal("packet size mismatch") }
+		if !bytes.Equal(p[rawHeaderSize:],rawFixture(size)) { t.Fatal("fixture changed") }
+		if size>=256 && !bytes.Contains(p[rawHeaderSize:],[]byte{0x10,0x11}) { t.Fatal("default Docker escape accidentally removed from fixture") }
+		if bytes.Contains(append(append([]byte(nil),p...),q...),[]byte(managedDockerDetachBytes)) { t.Fatal("reserved escape on wire") }
+	}
+	if len(managedDockerDetachBytes)!=8 || managedDockerDetachKeys!=strings.TrimSuffix(strings.Repeat("ctrl-^,",8),",") { t.Fatal("detach key reservation mismatch") }
+}
