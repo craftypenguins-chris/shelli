@@ -3,7 +3,6 @@ package daemon
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -20,9 +19,14 @@ const maxFilesystemManifest=32768
 func filesystemWriteManifest(r FSWriteRequest,id,prefix,mode,digest string)([]byte,error) {
 	plan:=map[string][]string{
 		"S":fsWriteArgv(fsWriteStage,fsWriteArgs(r,id,"-","-",mode)...),
-		"W":fsWriteArgv(fsWriteAppendSource(true),fsWriteArgs(r,id,"-","-",base64.StdEncoding.EncodeToString(r.Data),"0")...),
-		"C":fsWriteArgv(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,"-","-",digest,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...),
+		"W":fsWriteArgv(fsWriteAppendSource(true),fsWriteArgs(r,id,"-","-","","0")...),
+		"C":fsWriteArgv(fsWriteArmoredCommitSource(r.Create),fsWriteArgs(r,id,"-","-",digest,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...),
 		"D":fsWriteArgv(fsWriteCleanup,fsWriteArgs(r,id,"-","-")...),
+	}
+	plan["H"]=[]string{}
+	for off:=0;off<len(r.Data);off+=fsArmoredWriteChunk {
+		end:=min(off+fsArmoredWriteChunk,len(r.Data))
+		plan["H"]=append(plan["H"],fsWriteHash(r.Data[off:end]))
 	}
 	raw,err:=json.Marshal(plan)
 	if err!=nil || len(raw)>maxFilesystemManifest { return nil,fmt.Errorf("invalid filesystem transaction manifest size") }
@@ -54,7 +58,7 @@ func newFilesystemTransactionCapture(id string,manifest []byte)*rawProbeCapture 
 // The idle sentinel prevents late or unsolicited bytes from falling
 // through into the ordinary shell parser. Only an explicit close removes it.
 func (r *rawProbeCapture) armTransactionResponse(kind byte,seq int,data []byte)error {
-	if !r.transaction || r.err!=nil || r.count!=seq || seq<2 || seq>6 || r.count!=len(r.expected)-1 ||
+	if !r.transaction || r.err!=nil || r.count!=seq || seq<2 || seq>MaxFSArmoredWriteBytes/fsArmoredWriteChunk+5 || r.count!=len(r.expected)-1 ||
 		r.expected[seq].kind!='X' || len(r.pending)!=0 || r.matched!=0 || r.finish.done {
 		return fmt.Errorf("invalid filesystem transaction boundary")
 	}
@@ -146,16 +150,17 @@ func startFilesystemTransaction(l transitionLease,guard ShellGuard,prompt,id,wir
 	return t,nil
 }
 
-func (t *filesystemTransaction) step(op byte)(string,error) {
+func (t *filesystemTransaction) step(op byte,chunk []byte)(string,error) {
 	s,h:=t.l.s,t.l.h
 	if op!='S' && op!='W' && op!='C' && op!='D' { return "",fmt.Errorf("invalid filesystem transaction operation") }
+	if (op=='W' && (len(chunk)==0 || len(chunk)>fsArmoredWriteChunk)) || (op!='W' && len(chunk)!=0) { return "",fmt.Errorf("invalid transaction chunk") }
 	mutation:=op!='D'
 	s.mu.Lock()
 	if err:=t.checkLocked(); err!=nil { s.mu.Unlock(); return "",err }
 	if mutation && (!s.operationPolicy().AllowFilesystemWrites || !filesystemGrantActive(h,time.Now())) { s.mu.Unlock(); return "",errArmoredWriteNotAdmitted }
 	if err:=t.cap.armTransactionResponse('F',t.seq,nil); err!=nil { s.mu.Unlock(); return "",err }
 	s.mu.Unlock()
-	if err:=t.send(streamPacket(t.id,'P',t.seq,[]byte{op}),t.seq,mutation); err!=nil { return "",err }
+	if err:=t.send(streamPacket(t.id,'P',t.seq,append([]byte{op},chunk...)),t.seq,mutation); err!=nil { return "",err }
 	if err:=t.wait(t.seq+1,false); err!=nil { return "",err }
 	s.mu.Lock()
 	result:=append([]byte(nil),t.cap.echo...)
