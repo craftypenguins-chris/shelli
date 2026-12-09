@@ -22,6 +22,22 @@ func rawPacket(id string,kind byte,seq uint32,data []byte) []byte {
 	return b
 }
 
+// Validate the complete outbound byte stream, including packet headers,
+// digests and possible boundary-spanning matches. This is not a general
+// binary-transparent Docker channel; production transport must negotiate
+// an encoding that cannot trigger relay escape sequences.
+func rawProbePackets(id string,size int)(probe,closePacket []byte,err error) {
+	probe=rawPacket(id,'P',1,rawFixture(size))
+	closePacket=rawPacket(id,'Q',2,nil)
+	combined:=make([]byte,0,len(probe)+len(closePacket))
+	combined=append(combined,probe...)
+	combined=append(combined,closePacket...)
+	if bytes.Contains(combined,[]byte(managedDockerDetachBytes)) {
+		return nil,nil,fmt.Errorf("UNSUPPORTED: diagnostic packet contains reserved Docker detach sequence")
+	}
+	return probe,closePacket,nil
+}
+
 func rawFixture(n int) []byte {
 	b:=make([]byte,n)
 	for i:=range b { b[i]=byte(i) }
