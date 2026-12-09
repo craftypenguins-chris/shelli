@@ -135,7 +135,7 @@ want=sys.argv[5]
 size=int(sys.argv[6])
 s=os.fstat(f)
 if os.listxattr(f): fail("UNSUPPORTED_METADATA")
-if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("S`E_CHANGED")
+if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("STAGE_CHANGED")
 os.fsync(f)
 `
 const fsWriteReplaceChecks = `
@@ -154,7 +154,7 @@ if version!=sys.argv[9] or digest(old,1048576)[0]!=sys.argv[10] or not samepath(
 if os.listxattr(old): fail("UNSUPPORTED_METADATA")
 `
 const fsWritePublishCreate = `
-if not samepath(stage,s): fail("S`E_CHANGED")
+if not samepath(stage,s): fail("STAGE_CHANGED")
 try:
  try: os.link(stage,leaf,src_dir_fd=d,dst_dir_fd=d,follow_symlinks=False)
  except FileExistsError: fail("CONFLICT")
@@ -166,7 +166,7 @@ except OSError:
 print("OK:"+want,end="")
 `
 const fsWritePublishReplace = `
-if not samepath(stage,s): fail("S`E_CHANGED")
+if not samepath(stage,s): fail("STAGE_CHANGED")
 try:
  os.replace(stage,leaf,src_dir_fd=d,dst_dir_fd=d)
  os.fsync(d)
