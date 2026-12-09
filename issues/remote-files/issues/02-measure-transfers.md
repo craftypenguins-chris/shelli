@@ -2,7 +2,7 @@
 id: 085ac451-f51f-43ab-85ef-8eea5be6211d
 title: "Measure file transfers"
 type: issue
-status: ready-for-agent
+status: done
 blocked_by:
   - 01-stream-file-transfers.md
 parent: issues/remote-files/spec.md
@@ -21,3 +21,11 @@ Record wall time and peak memory for a 1 MiB armored download and upload, on the
 - [ ] The ticket records the numbers and stops
 
 ## Comments
+
+Commit 56ff59d. File was 1 MiB, SHA-256 fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83, armored backend. Memory is peak resident set: client from `/usr/bin/time` max RSS, daemon from VmHWM.
+
+Local host cp-odoo-staging-1.core.craftypenguins.com. Upload 2.85 s, client 11960 KB, daemon 14672 KB. Download 1.69 s, client 12412 KB, daemon 14884 KB.
+
+Teleport host cp-craftytools-dev.core.craftypenguins.ca. Upload 2.45 s, client 11900 KB, daemon 14688 KB. Download 1.61 s, client 12540 KB, daemon 15320 KB.
+
+Both downloads matched the source checksum. The ceiling was not raised.

@@ -20,3 +20,5 @@ Look at the measurement and decide whether the armored session transfer is enoug
 - [ ] No second transport is implemented here
 
 ## Comments
+
+Measurement is on `02-measure-transfers.md`. A 1 MiB armored transfer took about 1.6 to 2.9 seconds, and the daemon peaked near 15 MB. This ticket still needs a person to decide whether that is enough. No second transport was started.
