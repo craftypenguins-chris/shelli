@@ -41,6 +41,8 @@ assert stat.S_IMODE(os.stat(p).st_mode)==0o600
 with open(p,"rb") as f:
     assert f.read()==b"\x00\xff\r\n\x1b\x1e\x1fPRIVATE-FS"+bytes(70000)
 PY
+  "$bin" fs download "$session" --backend "$backend" "$remote_dir/empty" "$local_dir/empty" --expect-context "$token" --json | python3 -c 'import json,sys,hashlib; r=json.load(sys.stdin); assert r["size"]==0 and r["sha256"]==hashlib.sha256(b"").hexdigest()'
+  [[ -f $local_dir/empty && ! -s $local_dir/empty ]] || fail "empty download mismatch"
   expect_fail "$bin" fs download "$session" --backend "$backend" "$remote_dir/binary" "$local_dir/file" --expect-context "$token"
   expect_fail "$bin" fs read "$session" --backend "$backend" "$remote_dir/link" --expect-context "$token"
   expect_fail "$bin" fs read "$session" --backend "$backend" "$remote_dir/pipe" --expect-context "$token"
@@ -50,6 +52,8 @@ PY
   [[ $before == "$after" ]] || fail "private filesystem traffic changed ordinary history"
   "$bin" exec "$session" --shell --expect-context "$token" "printf changed > '$remote_dir/binary'" >/dev/null
   expect_fail "$bin" fs read "$session" --backend "$backend" "$remote_dir/binary" --expect-context "$token" --expect-version "$version"
+  expect_fail "$bin" fs download "$session" --backend "$backend" "$remote_dir/binary" "$local_dir/stale" --expect-context "$token" --expect-version "$version"
+  [[ ! -e $local_dir/stale ]] || fail "stale download published a file"
   [[ $("$bin" exec "$session" --shell --expect-context "$token" 'printf healthy') == healthy ]] || fail "execution after filesystem read failed"
   echo "PASS: read-only filesystem, binary ranges, verified download, version and transcript privacy ($session, $backend)"
 )
