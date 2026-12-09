@@ -20,6 +20,9 @@ const maxDaemonConfig = 64*1024
 // DaemonSettings is the resolved startup snapshot. Zero TTL disables
 // expiration. OutputBytes is a memory backend limit, not a file quota.
 type DaemonSettings struct {
+	Policy OperationPolicy `json:"policy"`
+	AuditMaxBytes int64 `json:"audit_max_bytes"`
+	AuditRequired bool `json:"audit_required"`
 	FileHistoryBytes int64 `json:"file_history_bytes"`
 	ArchiveMaxBytes int64 `json:"archive_max_bytes"`
 	ArchiveMaxCount int `json:"archive_max_count"`
@@ -37,6 +40,9 @@ type DaemonConfiguration struct {
 }
 
 type daemonConfigFile struct {
+	Policy *OperationPolicy `json:"policy,omitempty"`
+	AuditMaxBytes *int64 `json:"audit_max_bytes,omitempty"`
+	AuditRequired *bool `json:"audit_required,omitempty"`
 	FileHistoryBytes *int64 `json:"file_history_bytes,omitempty"`
 	ArchiveMaxBytes *int64 `json:"archive_max_bytes,omitempty"`
 	ArchiveMaxCount *int `json:"archive_max_count,omitempty"`
@@ -48,6 +54,8 @@ type daemonConfigFile struct {
 }
 
 func (s DaemonSettings) Validate() error {
+	if err:=s.Policy.Validate(); err!=nil { return err }
+	if s.AuditMaxBytes<4096 || s.AuditMaxBytes>1024*1024*1024 { return fmt.Errorf("audit_max_bytes must be 4096–1073741824") }
 	if s.FileHistoryBytes<4096 || s.FileHistoryBytes>1024*1024*1024 || s.ArchiveMaxBytes<4096 || s.ArchiveMaxBytes>1<<40 || s.ArchiveMaxCount<1 || s.ArchiveMaxCount>10000 { return fmt.Errorf("invalid history or archive limits") }
 	if s.Backend!="file" && s.Backend!="memory" { return fmt.Errorf("backend must be file or memory") }
 	if s.MaxOutputBytes<1 || s.MaxOutputBytes>1024*1024*1024 { return fmt.Errorf("max_output_bytes must be 1–1073741824") }
@@ -59,7 +67,7 @@ func (s DaemonSettings) Validate() error {
 func LoadDaemonConfiguration() (DaemonConfiguration,error) {
 	runtimeDir,err:=RuntimeDir()
 	if err!=nil { return DaemonConfiguration{},err }
-	cfg:=DaemonConfiguration{Settings:DaemonSettings{Backend:"file",DataDir:filepath.Join(runtimeDir,"data"),MaxOutputBytes:DefaultMaxOutputSize,FileHistoryBytes:DefaultFileHistoryBytes,ArchiveMaxBytes:1<<30,ArchiveMaxCount:128}}
+	cfg:=DaemonConfiguration{Settings:DaemonSettings{Backend:"file",DataDir:filepath.Join(runtimeDir,"data"),MaxOutputBytes:DefaultMaxOutputSize,FileHistoryBytes:DefaultFileHistoryBytes,ArchiveMaxBytes:1<<30,ArchiveMaxCount:128,Policy:defaultOperationPolicy(),AuditMaxBytes:16*1024*1024}}
 	path:=os.Getenv("SHELLI_DAEMON_CONFIG")
 	explicit:=path!=""
 	if !explicit {
@@ -84,8 +92,12 @@ func LoadDaemonConfiguration() (DaemonConfiguration,error) {
 	if _,err=tokens.Token(); err!=io.EOF { return cfg,fmt.Errorf("unexpected trailing daemon configuration JSON") }
 	d:=json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	var raw *daemonConfigFile
+	defaults:=defaultOperationPolicy()
+	raw:=&daemonConfigFile{Policy:&defaults}
 	if err=d.Decode(&raw); err!=nil || raw==nil { return cfg,fmt.Errorf("invalid daemon configuration schema") }
+	if raw.Policy!=nil { cfg.Settings.Policy=*raw.Policy } else { return cfg,fmt.Errorf("policy cannot be null") }
+	if raw.AuditMaxBytes!=nil { cfg.Settings.AuditMaxBytes=*raw.AuditMaxBytes }
+	if raw.AuditRequired!=nil { cfg.Settings.AuditRequired=*raw.AuditRequired }
 	if raw.FileHistoryBytes!=nil { cfg.Settings.FileHistoryBytes=*raw.FileHistoryBytes }
 	if raw.ArchiveMaxBytes!=nil { cfg.Settings.ArchiveMaxBytes=*raw.ArchiveMaxBytes }
 	if raw.ArchiveMaxCount!=nil { cfg.Settings.ArchiveMaxCount=*raw.ArchiveMaxCount }
