@@ -442,3 +442,9 @@ T4 scale benchmarks and editor integration follow the validation gates.
 Phase 7B inline writes are still unvalidated after the frame-size and
 syntax corrections. Do not silently switch existing filesystem APIs to
 raw transport or accept arbitrary outbound payloads in T1.
+
+T1/7B initial combined validation at da02c9d: 16/17 suites passed;
+local/Teleport/sudo raw and write tests passed. Docker raw diagnostic
+failed before Docker write tests. Per-exec detach reservation correction
+committed; full validation pending. T2 must address arbitrary-data
+relay safety, not assume a raw terminal removes Docker escape handling.
