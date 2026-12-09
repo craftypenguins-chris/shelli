@@ -440,7 +440,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleUploadProbe(req)
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
-	case "filesystem-write":
+	case "filesystem-write", "filesystem-stream-write":
 		resp = s.handleFilesystemWrite(req)
 	case "filesystem-grant-write", "filesystem-revoke-write":
 		resp = s.handleFilesystemGrant(req)
