@@ -359,6 +359,8 @@ until actual output is available.
 
 ## 6. Design references and decisions
 
+Accepted decisions are recorded in [docs/adr/](adr/).
+
 Filesystem references (TRAMP, Cockpit, pkg/sftp, Midnight Commander, rclone,
 VS Code virtual workspaces, SSHFS) are covered in the detailed filesystem plan
 and earlier research. Use architectural lessons, review licensing before
@@ -373,9 +375,10 @@ No filesystem writes, detached task promises or native mounts until their
 prerequisites and acceptance gates pass.
 
 Open decisions: readiness handshake across transports, generic transition
-destination proof, task retention and output limits, remote helper vs SFTP
-for bulk, version token semantics and external-writer race handling, profile
-config format, Cursor mount/provider support. Proposed interfaces and limits
+destination proof, task retention and output limits, version token semantics
+and external-writer race handling, profile config format, Cursor mount/provider
+support. Large-file transfer is decided in
+[0008-separate-bulk-channel.md](adr/0008-separate-bulk-channel.md). Proposed interfaces and limits
 are design targets, not final contracts. Update this roadmap as evidence
 changes; link detailed design documents rather than duplicating them.
 
