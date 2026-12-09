@@ -66,6 +66,26 @@ assert r["size"]==len(d)==262144 and r["backend"]=="armored-pty-v2" and r["termi
 assert r["sha256"]==hashlib.sha256(d).hexdigest()
 assert not r["data_base64"]
 ' "$fixture" || { rm -f -- "$fixture"; fail "armored stream receipt invalid"; }
+  result=$("$bin" machine stream-probe "$session" --disposable --from "$fixture" --operation hash --json --expect-context "$original") || { rm -f -- "$fixture"; fail "hash-only stream failed"; }
+  printf '%s' "$result" | python3 -c '
+import sys,json,hashlib
+r=json.load(sys.stdin)
+with open(sys.argv[1],"rb") as f: d=f.read()
+assert r["operation"]=="hash" and not r.get("cancelled",False) and r["terminal_restored"]
+assert r["size"]==len(d) and r["sha256"]==hashlib.sha256(d).hexdigest()
+assert not r["data_base64"]
+' "$fixture" || { rm -f -- "$fixture"; fail "hash-only receipt invalid"; }
+  result=$("$bin" machine stream-probe "$session" --disposable --from "$fixture" --operation hash --cancel-after 1 --json --expect-context "$original") || { rm -f -- "$fixture"; fail "packet-boundary cancellation failed"; }
+  printf '%s' "$result" | python3 -c '
+import sys,json,hashlib
+r=json.load(sys.stdin)
+with open(sys.argv[1],"rb") as f: d=f.read(65536)
+assert r["operation"]=="hash" and r["cancelled"] and r["terminal_restored"]
+assert r["size"]==len(d)==65536 and r["sha256"]==hashlib.sha256(d).hexdigest()
+assert not r["data_base64"]
+' "$fixture" || { rm -f -- "$fixture"; fail "cancellation receipt invalid"; }
+  expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --operation exec
+  expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --cancel-after 5
   expect_fail "$bin" machine stream-probe "$session" --from "$fixture"
   expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --expect-context wrong
   rm -f -- "$fixture"
@@ -75,5 +95,5 @@ assert not r["data_base64"]
   expect_fail "$bin" machine probe "$session" --expect-context wrong
   [[ $("$bin" context "$session") == "$original" ]] || fail "machine operation changed context"
   [[ $("$bin" exec "$session" --shell 'printf healthy') == healthy ]] || fail "normal execution after machine probe failed"
-  echo "PASS: private binary payload, raw PTY and armored stream round trips, terminal restoration and unchanged local history ($session)"
+  echo "PASS: private binary payload, raw PTY, armored echo/hash/cancel, terminal restoration and unchanged local history ($session)"
 }
