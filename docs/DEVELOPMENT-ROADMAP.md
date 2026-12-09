@@ -461,3 +461,5 @@ T2B validated at c664bb8 (2026-12-09, 17/17, 150.5s). T2C live pinned stream can
 T2C validated at 4869905 (2026-12-09, 17/17, 144.7s). T3A explicit armored read-only filesystem transport implemented, validation pending. Inline remains default; same metadata/version semantics and read limits. T3B staged write migration and T4 bulk transfer follow the validation gates.
 
 T3A validated at 1ec42bb (2026-12-09, 17/17, 163.8s). T3B explicit armored staged write migration implemented, validation pending. Same write grants, atomic publication and metadata policy, 4 KiB maximum, one armored append packet. Existing inline remains default. T4 persistent transactions/bulk transfers and benchmarks follow.
+
+T3B validated at 42e2d9f (2026-12-09, 17/17, 183.9s). T4A persistent armored staged-write transaction implemented: independently digest-pinned manifest, one foreground helper, separate grant-gated mutation triggers, aggregate receipt digest and terminal/context restoration. Validation pending. T4B larger transfers and benchmarks follow; 7C/7D metadata/patch gates remain pending.
