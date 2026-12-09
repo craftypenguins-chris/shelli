@@ -3,6 +3,8 @@ package daemon
 import (
 	"bytes"
 	"crypto/sha256"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -98,4 +100,93 @@ func TestManagedStreamProbe(t *testing.T) {
 	if err!=nil || before!=after { t.Fatal("stream traffic leaked to history") }
 	out,err:=c.ShellExec(name,"printf healthy",5)
 	if err!=nil || out.Output!="healthy" { t.Fatalf("shell failed after stream: %v",err) }
+}
+
+
+func TestStreamPlanBoundaries(t *testing.T) {
+	data:=make([]byte,streamChunk+1)
+	for i:=range data { data[i]=byte(i) }
+	for _,p:=range []streamPlan{{streamEchoMode,-1},{streamHashMode,-1},{streamEchoMode,0},{streamHashMode,1},{streamHashMode,2}} {
+		if err:=p.validate(len(data)); err!=nil { t.Fatal(err) }
+		r:=newPlannedStreamCapture(strings.Repeat("a",32),data,p)
+		r.feed([]byte("\x1e"+r.id+":B\x1f"))
+		for _,e:=range r.expected { r.feed(e.wire) }
+		want:=p.accepted(data)
+		if p.mode==streamHashMode { want=nil }
+		if r.err!=nil || r.count!=r.finalCount() || !bytes.Equal(r.echo,want) { t.Fatalf("plan %+v: %v",p,r.err) }
+	}
+	for _,p:=range []streamPlan{{"exec",-1},{streamEchoMode,-2},{streamHashMode,3}} {
+		if p.validate(len(data))==nil { t.Fatalf("invalid plan accepted: %+v",p) }
+	}
+}
+
+func TestManagedStreamOptions(t *testing.T) {
+	host,user:=managedIdentity(t)
+	c,cleanup:=setupTestServer(t)
+	defer cleanup()
+	name:="stream-options"
+	st:=createManaged(t,c,name,host,user,"")
+	waitManagedPrompt(t,c,name,st)
+	st,err:=c.BindContext(name,5)
+	if err!=nil { t.Fatal(err) }
+	guard:=ShellGuard{Context:st.Token}
+	if _,err=c.MachineProbe(name,0,5,guard); err!=nil { t.Fatal(err) }
+	before,_,err:=c.Read(name,"all",0,0)
+	if err!=nil { t.Fatal(err) }
+	data:=make([]byte,streamChunk+17)
+	for i:=range data { data[i]=byte(i) }
+	r,err:=c.StreamProbeWithOptions(name,data,20,guard,st.InstanceID,st.Generation,streamHashMode,nil)
+	if err!=nil || r.Cancelled || len(r.Data)!=0 || r.Size!=len(data) { t.Fatalf("hash receipt: %v",err) }
+	for _,boundary:=range []int{0,1,2} {
+		r,err=c.StreamProbeWithOptions(name,data,20,guard,st.InstanceID,st.Generation,streamHashMode,&boundary)
+		if err!=nil || !r.Cancelled || !r.TerminalRestored || r.Size!=min(len(data),boundary*streamChunk) || len(r.Data)!=0 { t.Fatalf("cancel %d: %v",boundary,err) }
+	}
+	after,_,err:=c.Read(name,"all",0,0)
+	if err!=nil || before!=after { t.Fatal("stream options leaked to history") }
+	out,err:=c.ShellExec(name,"printf healthy",5)
+	if err!=nil || out.Output!="healthy" { t.Fatalf("shell failed after stream options: %v",err) }
+}
+
+// A real PTY, a disposable foreground Bash gate and a worker that can be
+// killed independently. Even a deliberately submitted harmless sentinel
+// command must not be evaluated after worker failure. The fixture kills
+// only its own process group on cleanup.
+func TestStreamFailureGateWorkerDeath(t *testing.T) {
+	if runtime.GOOS!="linux" { t.Skip("Linux PTY fixture") }
+	id:=strings.Repeat("c",32)
+	worker:="command python3 -I -S -u -c "+bashQuote("import os,time; print('WORKER'+str(os.getpid()),flush=True); time.sleep(60)")+" 2>/dev/null"
+	gate:=streamFailureGate(worker,id)
+	const driver = `
+import os,pty,sys,subprocess,termios,select,signal,time,re
+m,s=pty.openpty()
+p=subprocess.Popen(["bash","--noprofile","--norc","-c",sys.argv[1]+"; builtin printf RETURNED"],stdin=s,stdout=s,stderr=s,start_new_session=True)
+def until(pattern):
+ b=b""
+ end=time.monotonic()+5
+ while time.monotonic()<end:
+  if not select.select([m],[],[],0.1)[0]: continue
+  b+=os.read(m,8192)
+  match=re.search(pattern,b)
+  if match: return match
+ raise AssertionError("gate fixture marker unavailable")
+try:
+ pid=int(until(rb"WORKER([0-9]+)\r?\n").group(1))
+ os.kill(pid,signal.SIGKILL)
+ until(b"SLF2"+b"c"*32)
+ os.write(m,b"builtin printf SHOULD_NOT_EXECUTE\n")
+ end=time.monotonic()+1.2
+ output=b""
+ while time.monotonic()<end:
+  if select.select([m],[],[],0.1)[0]: output+=os.read(m,8192)
+ assert b"SHOULD_NOT_EXECUTE" not in output and b"RETURNED" not in output
+ assert p.poll() is None
+finally:
+ try: os.killpg(p.pid,signal.SIGKILL)
+ except ProcessLookupError: pass
+ p.wait(timeout=5)
+ os.close(m)
+ os.close(s)
+`
+	cmd:=exec.Command("python3","-I","-S","-c",driver,gate)
+	if out,err:=cmd.CombinedOutput(); err!=nil { t.Fatalf("failure gate fixture: %v %s",err,out) }
 }
