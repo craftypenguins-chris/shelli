@@ -108,3 +108,29 @@ validated. No filesystem backend has switched to raw transport yet.
 Standalone Linux PTY helper check: 0, 256 and 65536 bytes round-tripped
 exactly; termios restored; malformed request restored settings on failure.
 Integrated daemon tests and all remote relay results remain pending.
+
+### T1 Docker relay correction
+
+First full run at da02c9d: 16/17 suites passed (114.9s). Local,
+Teleport and sudo raw round trips, Go/race tests and staged writes passed.
+Docker accepted the empty raw probe but rejected the 256-byte probe at ECHO
+with a header mismatch. The fixture contains the default Docker exec -it
+detach escape (0x10 0x11, Ctrl-P Ctrl-Q). This is a likely explanation,
+not independently proven by the log. Docker handles detach sequences outside
+the container's termios settings. See Docker's exec --detach-keys documentation
+and moby/term escapeProxy.
+
+Managed Docker entry now explicitly sets --detach-keys to eight consecutive
+Ctrl-^ (0x1e) bytes, per exec only. Unmanaged sessions and global Docker
+configuration are unchanged. The diagnostic preflights both complete outbound
+packets, including headers, digests and boundary-spanning matches, and rejects
+an intersection with that reserved sequence before dispatch. The synthetic
+fixture still includes all 256 byte values, including Ctrl-P Ctrl-Q. A new
+unit test verifies this and the reserved sequence. The usual way to leave a
+managed Docker context remains shelli leave, not a detach keystroke.
+
+This is not a guarantee of arbitrary binary transparency. Any reserved escape
+sequence can occur in arbitrary data. T2 must use a negotiated relay-safe
+encoding or clean byte stream with failure containment before enabling
+arbitrary outbound data. Do not reuse the T1 probe as an upload API.
+Full Docker and cumulative validation pending.
