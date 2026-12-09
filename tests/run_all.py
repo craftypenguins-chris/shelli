@@ -177,7 +177,12 @@ class Runner:
         config = case / "daemon.json"
         fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write("{}\n")
+            if name in ("local-managed-tasks", "remote-managed-tasks", "privileged-transitions"):
+                f.write('{"policy":{"allow_filesystem_writes":true}}\n')
+                env["SHELLI_TEST_FS_WRITE"] = "1"
+            else:
+                f.write("{}\n")
+                env.pop("SHELLI_TEST_FS_WRITE", None)
         env["SHELLI_DAEMON_CONFIG"] = str(config)
         start = time.monotonic()
         rc = 1
