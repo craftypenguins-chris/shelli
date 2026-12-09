@@ -45,7 +45,7 @@ func diagnoseDaemon() (daemonDiagnostic,error) {
 	}
 	if s.Protocol!=0 && s.Protocol!=daemon.ProtocolVersion { r.Warnings=append(r.Warnings,"protocol version differs") }
 	if s.HistoryFailedSessions>0 { r.Warnings=append(r.Warnings,"history storage failed for one or more sessions; transcript may be incomplete") }
-	if s.AuditFailed { r.Warnings=append(r.Warnings,"daemon reported an audit failure") }
+	if s.AuditFailed { r.Warnings=append(r.Warnings,"daemon reported an audit failure"); if s.AuditRequired { r.Warnings=append(r.Warnings,"strict admission audit is latched; new work denied until reviewed restart") } }
 	if s.UncertainSessions>0 { r.Warnings=append(r.Warnings,"one or more sessions are quarantined; inspect context status") }
 	if s.PendingLauncherCleanup>0 { r.Warnings=append(r.Warnings,"launcher cleanup is pending") }
 	return r,nil
