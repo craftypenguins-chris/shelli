@@ -106,3 +106,7 @@ latching. The existing lifecycle integration suite exercises actual
 daemon admission denials, capacity reuse, context leave and configured
 strict audit. Existing local/Teleport/privileged suites validate the
 default policy. Full Phase 5F regression pending.
+
+Phase 7A adds allow_filesystem_writes (default false). This permits
+explicit context-pinned write grants, not actual file writes. See
+[write admission](FILESYSTEM-WRITES.md) for grant expiry and limits.
