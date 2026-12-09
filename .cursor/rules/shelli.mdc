@@ -161,3 +161,5 @@ T3B explicitly selectable armored fs write backend is under validation. Do not u
 T4A armored staged write uses one foreground transaction helper with digest-pinned inert manifest and separate grant-controlled triggers. Keep exact pins, 4096-byte cap and existing metadata policy; inline remains default. Unknown outcome still requires manual inspection and no replay. T4A validation pending; no bulk API yet.
 
 T4B1 raises armored fs write limit to 1 MiB (32 KiB chunks); inline stays 4 KiB. Explicit context pins and grant remain required. Bulk writes have a bounded 120s maximum timeout; no automatic retry or fallback. Local API buffers file bytes; append argv can be inspected by authorized OS processes. Validation pending.
+
+T4B2 explicit armored downloads use one persistent helper after a pinned initial stat; 1 MiB cap and existing no-overwrite local publication remain. No snapshot guarantee, automatic fallback or replay on uncertainty. Local API buffers the bounded receipt. Validation pending.
