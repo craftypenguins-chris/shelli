@@ -14,7 +14,11 @@ const MaxFSRead = 60*1024
 const MaxFSInlineFile = 1024*1024
 const MaxFSDirectoryEntries = 1000
 
+const FSBackendInline = "inline-gnu"
+const FSBackendArmored = "armored-pty-v2"
+
 type FSRequest struct {
+	Backend string `json:"backend,omitempty"`
 	Operation string `json:"operation"`
 	Path []byte `json:"path_base64,omitempty"`
 	Offset int64 `json:"offset,omitempty"`
@@ -61,6 +65,7 @@ type FSResult struct {
 }
 
 func (r FSRequest) validate() error {
+	if r.Backend!="" && r.Backend!=FSBackendInline && r.Backend!=FSBackendArmored { return fmt.Errorf("UNSUPPORTED_BACKEND") }
 	if r.ExpectedGeneration<0 || (r.ExpectedInstance=="")!=(r.ExpectedGeneration==0) || (r.ExpectedInstance!="" && !taskIDPattern.MatchString(r.ExpectedInstance)) { return fmt.Errorf("INVALID_CONTEXT: instance and generation must be pinned together") }
 	if r.ExpectedVersion!="" {
 		if len(r.ExpectedVersion)!=64 { return fmt.Errorf("INVALID_VERSION") }
@@ -150,7 +155,9 @@ func parseFSMetadata(raw []byte,r FSResult) (*FSMetadata,error) {
 }
 
 func decodeFS(req FSRequest,m MachineResult) (FSResult,error) {
-	r:=FSResult{Operation:req.Operation,Backend:"inline-gnu",OperationID:m.OperationID,InstanceID:m.InstanceID,ContextGeneration:m.ContextGeneration,Path:req.Path,Offset:req.Offset,MaxReadBytes:MaxFSRead,MaxFileBytes:MaxFSInlineFile,MaxEntries:MaxFSDirectoryEntries}
+	backend:=req.Backend
+	if backend=="" { backend=FSBackendInline }
+	r:=FSResult{Operation:req.Operation,Backend:backend,OperationID:m.OperationID,InstanceID:m.InstanceID,ContextGeneration:m.ContextGeneration,Path:req.Path,Offset:req.Offset,MaxReadBytes:MaxFSRead,MaxFileBytes:MaxFSInlineFile,MaxEntries:MaxFSDirectoryEntries}
 	if !taskIDPattern.MatchString(m.OperationID) || !taskIDPattern.MatchString(m.InstanceID) || m.ContextGeneration<1 || len(m.Data)!=m.Size || m.Size>MaxMachinePayload { return r,fmt.Errorf("INTEGRITY: invalid machine envelope") }
 	digest:=sha256.Sum256(m.Data)
 	if hex.EncodeToString(digest[:])!=m.SHA256 { return r,fmt.Errorf("INTEGRITY: machine checksum") }
@@ -205,6 +212,10 @@ func (s *Server) handleFilesystem(req Request) Response {
 	if req.FS==nil || req.TimeoutSec<1 || req.TimeoutSec>30 { return Response{Error:"INVALID_REQUEST: filesystem timeout 1–30 seconds required"} }
 	producer,err:=fsProducer(*req.FS)
 	if err!=nil { return Response{Error:err.Error()} }
+	if req.FS.Backend==FSBackendArmored {
+		req.Action="filesystem-stream-readonly"
+		return s.handleRawProbe(req)
+	}
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
 	resp:=s.runMachine(req,id,producer)
