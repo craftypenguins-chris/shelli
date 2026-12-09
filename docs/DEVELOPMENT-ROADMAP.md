@@ -463,3 +463,5 @@ T2C validated at 4869905 (2026-12-09, 17/17, 144.7s). T3A explicit armored read-
 T3A validated at 1ec42bb (2026-12-09, 17/17, 163.8s). T3B explicit armored staged write migration implemented, validation pending. Same write grants, atomic publication and metadata policy, 4 KiB maximum, one armored append packet. Existing inline remains default. T4 persistent transactions/bulk transfers and benchmarks follow.
 
 T3B validated at 42e2d9f (2026-12-09, 17/17, 183.9s). T4A persistent armored staged-write transaction implemented: independently digest-pinned manifest, one foreground helper, separate grant-gated mutation triggers, aggregate receipt digest and terminal/context restoration. Validation pending. T4B larger transfers and benchmarks follow; 7C/7D metadata/patch gates remain pending.
+
+T4A validated at 6340cb7 (2026-12-09, 17/17, 184.0s). T4B1 raises armored writes to 1 MiB using 32 KiB digest-pinned packets, retains inline 4 KiB cap and existing metadata/authorization/commit guarantees. Validation pending; persistent downloads and larger streaming local API remain separate gates.
