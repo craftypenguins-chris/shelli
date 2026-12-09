@@ -78,8 +78,10 @@ func TestFilesystemPersistentDownload(t *testing.T) {
 		req.ExpectedInstance=meta.InstanceID
 		req.ExpectedGeneration=meta.ContextGeneration
 		req.ExpectedVersion=meta.Metadata.Version
-		got,e:=c.FilesystemDownload(session,req,size,120,guard)
-		if e!=nil || !bytes.Equal(got.Data,data) || got.SHA256!=fsWriteHash(data) || got.Metadata==nil || *got.Metadata!=*meta.Metadata { t.Fatalf("download %d: %v",size,e) }
+		var buf bytes.Buffer
+		got,e:=c.FilesystemDownload(session,req,size,120,guard,&buf)
+		if e!=nil || len(got.Data)!=0 || !bytes.Equal(buf.Bytes(),data) || got.SHA256!=fsWriteHash(data) || got.Metadata==nil || *got.Metadata!=*meta.Metadata { t.Fatalf("download %d: %v",size,e) }
+		if size>MaxFSRead && (got.MaxChunk==0 || got.MaxChunk>MaxFSRead) { t.Fatalf("download %d arrived as one message (%d)",size,got.MaxChunk) }
 	}
 	b,err:=os.ReadFile(log)
 	if err!=nil || string(b)!="helper\nhelper\n" { t.Fatalf("expected one helper per download, got %q: %v",b,err) }
@@ -123,7 +125,7 @@ func TestFilesystemDownloadConflict(t *testing.T) {
 	req.ExpectedVersion=meta.Metadata.Version
 	before,_,err:=c.Read(session,"all",0,0)
 	if err!=nil { t.Fatal(err) }
-	if got,e:=c.FilesystemDownload(session,req,len(data),30,guard); e==nil || !strings.Contains(e.Error(),"CONFLICT") || len(got.Data)!=0 { t.Fatalf("changing download accepted: %v",e) }
+	if got,e:=c.FilesystemDownload(session,req,len(data),30,guard,io.Discard); e==nil || !strings.Contains(e.Error(),"CONFLICT") || len(got.Data)!=0 { t.Fatalf("changing download accepted: %v",e) }
 	if _,err=os.Stat(marker); err!=nil { t.Fatal("mutation checkpoint not reached") }
 	after,_,err:=c.Read(session,"all",0,0)
 	if err!=nil || before!=after { t.Fatal("failed download leaked to history") }

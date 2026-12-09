@@ -398,14 +398,19 @@ func (s *Server) handleConn(conn net.Conn) {
 		}
 	}()
 
+	dec := json.NewDecoder(conn)
+	enc := json.NewEncoder(conn)
 	var req Request
-	if err := json.NewDecoder(conn).Decode(&req); err != nil {
-		s.sendResponse(conn, Response{Success: false, Error: err.Error()})
+	if err := dec.Decode(&req); err != nil {
+		_ = enc.Encode(Response{Success: false, Error: err.Error()})
 		return
+	}
+	if req.Action=="filesystem-stream-download" || req.Action=="filesystem-stream-write" {
+		conn.SetDeadline(time.Now().Add(time.Duration(max(req.TimeoutSec,1))*time.Second + ClientDeadline))
 	}
 
 	if req.Version != ProtocolVersion && req.Version != 0 {
-		s.sendResponse(conn, Response{
+		_ = enc.Encode(Response{
 			Success: false,
 			Error: fmt.Sprintf("protocol version mismatch: client=%d, daemon=%d. Restart daemon with: shelli daemon restart", req.Version, ProtocolVersion),
 		})
@@ -439,11 +444,15 @@ func (s *Server) handleConn(conn net.Conn) {
 	case "machine-upload-probe":
 		resp = s.handleUploadProbe(req)
 	case "filesystem-stream-download":
-		resp = s.handleFilesystemDownload(req)
+		_ = enc.Encode(s.handleFilesystemDownload(dec, enc, req))
+		return
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
-	case "filesystem-write", "filesystem-stream-write":
-		resp = s.handleFilesystemWrite(req)
+	case "filesystem-write":
+		resp = s.handleFilesystemWrite(nil, nil, req)
+	case "filesystem-stream-write":
+		_ = enc.Encode(s.handleFilesystemWrite(dec, enc, req))
+		return
 	case "filesystem-grant-write", "filesystem-revoke-write":
 		resp = s.handleFilesystemGrant(req)
 	case "task-cancel", "task-input":
@@ -470,7 +479,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleDaemonStatus()
 	case "daemon-shutdown":
 		resp = s.prepareShutdown(req.Force)
-		s.sendResponse(conn, resp)
+		_ = enc.Encode(resp)
 		if resp.Success {
 			s.Shutdown()
 		}
@@ -481,11 +490,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = Response{Success: false, Error: "unknown action"}
 	}
 
-	s.sendResponse(conn, resp)
-}
-
-func (s *Server) sendResponse(conn net.Conn, resp Response) {
-	json.NewEncoder(conn).Encode(resp)
+	_ = enc.Encode(resp)
 }
 
 // prepareShutdown checks and reserves shutdown under the same lock as create.

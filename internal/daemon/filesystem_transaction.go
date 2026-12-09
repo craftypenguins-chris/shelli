@@ -23,11 +23,19 @@ func filesystemWriteManifest(r FSWriteRequest,id,prefix,mode,digest string)([]by
 		"C":fsWriteArgv(fsWriteArmoredCommitSource(r.Create),fsWriteArgs(r,id,"-","-",digest,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...),
 		"D":fsWriteArgv(fsWriteCleanup,fsWriteArgs(r,id,"-","-")...),
 	}
-	plan["H"]=[]string{}
-	for off:=0;off<len(r.Data);off+=fsArmoredWriteChunk {
-		end:=min(off+fsArmoredWriteChunk,len(r.Data))
-		plan["H"]=append(plan["H"],fsWriteHash(r.Data[off:end]))
+	size:=len(r.Data)
+	var hashes []string
+	if len(r.Data)>0 || r.ContentSHA256=="" {
+		for off:=0;off<size;off+=fsArmoredWriteChunk {
+			end:=min(off+fsArmoredWriteChunk,size)
+			hashes=append(hashes,fsWriteHash(r.Data[off:end]))
+		}
+	} else {
+		size=r.Size
+		hashes=r.ChunkSHA256
 	}
+	plan["H"]=hashes
+	plan["C"]=fsWriteArgv(fsWriteArmoredCommitSource(r.Create),fsWriteArgs(r,id,"-","-",digest,strconv.Itoa(size),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)
 	raw,err:=json.Marshal(plan)
 	if err!=nil || len(raw)>maxFilesystemManifest { return nil,fmt.Errorf("invalid filesystem transaction manifest size") }
 	return raw,nil

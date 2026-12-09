@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -19,7 +22,7 @@ func fsWriteTimeoutLimit(backend string) int {
 	return 30
 }
 
-func (s *Server) handleFilesystemWrite(req Request) (response Response) {
+func (s *Server) handleFilesystemWrite(dec *json.Decoder, enc *json.Encoder, req Request) (response Response) {
 	if req.WriteFS==nil || req.TimeoutSec<1 || req.ExpectedInstance=="" || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) || req.ExpectContext=="" { return Response{Error:"INVALID_REQUEST: write requires exact context pins and positive timeout"} }
 	r:=*req.WriteFS
 	if err:=r.validate(); err!=nil { return Response{Error:err.Error()} }
@@ -54,13 +57,24 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	active:=m.stack[len(m.stack)-1]
 	guard:=ShellGuard{Context:active.Token}
 	mode:="replace"; if r.Create { mode="create" }
+	size:=len(r.Data)
 	hash:=fsWriteHash(r.Data)
+	if armored {
+		chunks:=0
+		if r.Size>0 { chunks=(r.Size+fsArmoredWriteChunk-1)/fsArmoredWriteChunk }
+		if dec==nil || enc==nil || len(r.Data)!=0 || r.Size<0 || r.Size>MaxFSArmoredWriteBytes || !validFSDigest(r.ContentSHA256) || len(r.ChunkSHA256)!=chunks {
+			s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: armored write accepts file bytes only as acknowledged chunks"}
+		}
+		for _,item:=range r.ChunkSHA256 { if !validFSDigest(item) { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: armored write chunk plan"} } }
+		size=r.Size
+		hash=r.ContentSHA256
+	}
 	prefix:=fmt.Sprintf("%s:%d:%d:",m.instance,m.generation,len(r.Path))
 	// Preflight with worst-case numeric device/inode identities, before any
 	// remote side effect. Paths and code are daemon-built single lines.
 	worst:=strings.Repeat("9",20)+":"+strings.Repeat("9",20)
 	stage:=fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-",mode)...)
-	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
+	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(size),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
 	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppendSource(armored),fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
 	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
 	var manifest []byte
@@ -182,16 +196,35 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		safe=true
 		return Response{Error:reason}
 	}
+	if armored {
+		if enc.Encode(Response{Success:true,Data:FSResult{Operation:"ready"}})!=nil { return unknown("upload client was not ready") }
+		hasher:=sha256.New()
+		for got:=0; got<size; {
+			var chunk Request
+			want:=min(fsArmoredWriteChunk,size-got)
+			if dec.Decode(&chunk)!=nil || chunk.Action!="transfer-chunk" || chunk.Offset!=int64(got) || len(chunk.Upload)!=want || fsWriteHash(chunk.Upload)!=r.ChunkSHA256[got/fsArmoredWriteChunk] {
+				return unknown("upload chunk was not accepted")
+			}
+			v,e=round("",true,'W',chunk.Upload)
+			if errors.Is(e,errArmoredWriteNotAdmitted) { return reject("WRITE_AUTHORIZATION_LOST") }
+			if e!=nil { return unknown("stage append not verified") }
+			if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
+			if v!="OK" { return unknown("unexpected stage response") }
+			hasher.Write(chunk.Upload)
+			got+=len(chunk.Upload)
+			if enc.Encode(Response{Success:true,Data:FSResult{Operation:"ack",Offset:chunk.Offset}})!=nil { return unknown("upload acknowledgement was not delivered") }
+		}
+		if hex.EncodeToString(hasher.Sum(nil))!=hash { return unknown("upload digest mismatch") }
+	} else {
 	for offset:=0;offset<len(r.Data); {
 		end:=min(offset+chunkSize,len(r.Data))
-		producer:=""
-		if !armored { producer=appendChunk(pp,sp,offset,r.Data[offset:end]) }
-		v,e=round(producer,true,'W',r.Data[offset:end])
+		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true,'W',r.Data[offset:end])
 		if errors.Is(e,errArmoredWriteNotAdmitted) { return reject("WRITE_AUTHORIZATION_LOST") }
 		if e!=nil { return unknown("stage append not verified") }
 		if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
 		if v!="OK" { return unknown("unexpected stage response") }
 		offset=end
+	}
 	}
 	s.mu.Lock()
 	authorized:=filesystemGrantActive(h,time.Now()) && !s.stopping && s.admitAuditLocked(h,"filesystem_write_commit")
@@ -203,14 +236,59 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
 	if v!="OK:"+hash || !verify() { return unknown("publication or context return not verified") }
 	safe=true
-	return Response{Success:true,Data:FSWriteResult{Backend:backend,OperationID:id,InstanceID:req.ExpectedInstance,ContextGeneration:req.ExpectedGeneration,Size:len(r.Data),SHA256:hash,Created:r.Create}}
+	return Response{Success:true,Data:FSWriteResult{Backend:backend,OperationID:id,InstanceID:req.ExpectedInstance,ContextGeneration:req.ExpectedGeneration,Size:size,SHA256:hash,Created:r.Create}}
+}
+
+func (c *Client) streamFilesystemWrite(name string,r FSWriteRequest,timeout int,guard ShellGuard,instance string,generation int)(FSWriteResult,error) {
+	body:=r
+	body.Data=nil
+	body.Size=len(r.Data)
+	body.ContentSHA256=fsWriteHash(r.Data)
+	body.ChunkSHA256=nil
+	maxChunk:=0
+	for off:=0; off<len(r.Data); off+=fsArmoredWriteChunk {
+		end:=min(off+fsArmoredWriteChunk,len(r.Data))
+		if end-off>maxChunk { maxChunk=end-off }
+		body.ChunkSHA256=append(body.ChunkSHA256,fsWriteHash(r.Data[off:end]))
+	}
+	conn,dec,enc,err:=c.dial(time.Duration(timeout)*time.Second + ClientDeadline)
+	if err!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
+	defer conn.Close()
+	req:=Request{Version:ProtocolVersion,Action:"filesystem-stream-write",Name:name,WriteFS:&body,PayloadSize:len(r.Data),TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User}
+	if enc.Encode(req)!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
+	read:=func()(FSResult,error){
+		var resp Response
+		if dec.Decode(&resp)!=nil { return FSResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
+		return decodeTask[FSResult](&resp,nil)
+	}
+	ready,err:=read()
+	if err!=nil { return FSWriteResult{},err }
+	if ready.Operation!="ready" { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination") }
+	for off:=0; off<len(r.Data); off+=fsArmoredWriteChunk {
+		end:=min(off+fsArmoredWriteChunk,len(r.Data))
+		if enc.Encode(Request{Action:"transfer-chunk",Offset:int64(off),Upload:r.Data[off:end]})!=nil {
+			return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry")
+		}
+		ack,err:=read()
+		if err!=nil { return FSWriteResult{},err }
+		if ack.Operation!="ack" || ack.Offset!=int64(off) { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination") }
+	}
+	var resp Response
+	if dec.Decode(&resp)!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
+	out,err:=decodeTask[FSWriteResult](&resp,nil)
+	if err!=nil { return FSWriteResult{},err }
+	if out.Backend!=FSBackendArmored || out.InstanceID!=instance || out.ContextGeneration!=generation || out.Size!=len(r.Data) || out.SHA256!=body.ContentSHA256 || out.Created!=r.Create || !taskIDPattern.MatchString(out.OperationID) {
+		return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination")
+	}
+	out.MaxChunk=maxChunk
+	return out,nil
 }
 
 func (c *Client) FilesystemWrite(name string,r FSWriteRequest,timeout int,guard ShellGuard,instance string,generation int)(FSWriteResult,error) {
 	if err:=r.validate(); err!=nil { return FSWriteResult{},err }
 	if instance=="" || !validMachinePin(instance,generation) || guard.Context=="" || timeout<1 || timeout>fsWriteTimeoutLimit(r.Backend) { return FSWriteResult{},fmt.Errorf("INVALID_REQUEST: exact context pins and timeout required") }
 	action:="filesystem-write"
-	if r.Backend==FSBackendArmored { action="filesystem-stream-write" }
+	if r.Backend==FSBackendArmored { return c.streamFilesystemWrite(name,r,timeout,guard,instance,generation) }
 	resp,err:=c.send(Request{Action:action,Name:name,WriteFS:&r,TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User})
 	if err!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
 	out,err:=decodeTask[FSWriteResult](resp,nil)

@@ -129,4 +129,6 @@ Use `shelli fs read SESSION PATH --backend armored-pty-v2 --json` (also capabili
 
 T3B adds `--backend armored-pty-v2` to `fs write` with the existing exact context pins and write grant requirements; inline remains default. Limits and metadata restrictions are unchanged. See FILESYSTEM-WRITES.md and RAW-MACHINE-TRANSPORT.md. Validation pending.
 
-T4B2 uses one persistent armored download RPC after the initial stat when `fs download --backend armored-pty-v2` is selected. Same 1 MiB cap, 60 KiB read ranges, version and final checksum checks, no local overwrite. Known conflict returns no partial data; uncertain transport is fail-stop, not automatic fallback. Inline remains default. Local JSON receipt remains bounded/buffered. Validation pending.
+T4B2 uses one persistent armored download RPC after the initial stat when `fs download --backend armored-pty-v2` is selected. Same 1 MiB cap, 60 KiB read ranges, version and final checksum checks, no local overwrite. Known conflict returns no partial data; uncertain transport is fail-stop, not automatic fallback. Inline remains default.
+
+Armored download and upload now send one chunk per socket message and wait for acknowledgement before the next chunk. The final message is a receipt with no file bytes. The 1 MiB ceiling is unchanged.

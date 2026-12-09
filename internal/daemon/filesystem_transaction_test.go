@@ -137,7 +137,7 @@ func TestFilesystemBulkWrite(t *testing.T) {
 	before,_,err:=c.Read("armored-write","all",0,0)
 	if err!=nil { t.Fatal(err) }
 	out,err:=c.FilesystemWrite("armored-write",req,120,guard,st.InstanceID,st.Generation)
-	if err!=nil || !out.Created || out.Size!=len(data) || out.SHA256!=fsWriteHash(data) { t.Fatalf("bulk create: %+v %v",out,err) }
+	if err!=nil || !out.Created || out.Size!=len(data) || out.SHA256!=fsWriteHash(data) || out.MaxChunk==0 || out.MaxChunk>fsArmoredWriteChunk { t.Fatalf("bulk create: %+v %v",out,err) }
 	if got,err:=os.ReadFile(string(req.Path)); err!=nil || !bytes.Equal(got,data) { t.Fatal("bulk data mismatch") }
 	meta,err:=c.Filesystem("armored-write",FSRequest{Backend:FSBackendArmored,Operation:"stat",Path:req.Path},10,guard)
 	if err!=nil || meta.Metadata==nil { t.Fatalf("bulk stat: %v",err) }

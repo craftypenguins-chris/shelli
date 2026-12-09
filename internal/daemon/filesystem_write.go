@@ -25,6 +25,9 @@ type FSWriteRequest struct {
 	Backend string `json:"backend,omitempty"`
 	Path []byte `json:"path_base64"`
 	Data []byte `json:"data_base64"`
+	Size int `json:"size,omitempty"`
+	ContentSHA256 string `json:"content_sha256,omitempty"`
+	ChunkSHA256 []string `json:"chunk_sha256,omitempty"`
 	Create bool `json:"create"`
 	ExpectedVersion string `json:"expected_version,omitempty"`
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
@@ -38,6 +41,7 @@ type FSWriteResult struct {
 	Size int `json:"size"`
 	SHA256 string `json:"sha256"`
 	Created bool `json:"created"`
+	MaxChunk int `json:"-"`
 }
 
 func validFSDigest(s string) bool {

@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"time"
@@ -442,29 +443,30 @@ func (c *Client) Exec(name string, opts ExecOptions) (*ExecResult, error) {
 	return result, nil
 }
 
-func (c *Client) send(req Request) (*Response, error) {
-	var sockPath string
-	if c.customSocketPath != "" {
-		sockPath = c.customSocketPath
-	} else {
+func (c *Client) dial(deadline time.Duration) (net.Conn, *json.Decoder, *json.Encoder, error) {
+	sockPath:=c.customSocketPath
+	if sockPath=="" {
 		var err error
 		sockPath, err = SocketPath()
-		if err != nil {
-			return nil, err
-		}
+		if err != nil { return nil, nil, nil, err }
 	}
 	conn, err := DialPrivateSocket(sockPath, ClientDeadline)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
+	if err != nil { return nil, nil, nil, err }
+	conn.SetDeadline(time.Now().Add(deadline))
+	return conn, json.NewDecoder(conn), json.NewEncoder(conn), nil
+}
 
+func (c *Client) send(req Request) (*Response, error) {
 	deadline := ClientDeadline
 	if req.Action == "filesystem-stream-download" || req.Action == "filesystem-stream-readonly" || req.Action == "machine-stream-probe" || req.Action == "machine-raw-probe" || req.Action == "filesystem-stream-write" || req.Action == "filesystem-write" || req.Action == "machine-upload-probe" || req.Action == "filesystem-readonly" || req.Action == "machine-probe" || req.Action == "shell-exec" || req.Action == "shell-exec-guarded" || req.Action == "context-bind" || req.Action == "context-bind-instance" || req.Action == "context-enter" || req.Action == "context-leave" || req.Action == "context-recover" {
 		deadline = time.Duration(req.TimeoutSec)*time.Second + ClientDeadline
 	}
 	if req.Action=="shell-exec-default" || req.Action=="shell-exec-guarded-default" { deadline=3600*time.Second+ClientDeadline }
-	conn.SetDeadline(time.Now().Add(deadline))
+	conn, dec, enc, err := c.dial(deadline)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
 
 	req.Version = ProtocolVersion
 	// Lifecycle requests must also be able to reach a daemon from an older build.
@@ -472,12 +474,12 @@ func (c *Client) send(req Request) (*Response, error) {
 		req.Version = 0
 	}
 
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := enc.Encode(req); err != nil {
 		return nil, err
 	}
 
 	var resp Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+	if err := dec.Decode(&resp); err != nil {
 		return nil, err
 	}
 

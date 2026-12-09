@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 )
@@ -47,7 +48,7 @@ func filesystemDownloadManifest(req FSRequest,size int)([]byte,[]FSRequest,error
 	return buf.Bytes(),parts,nil
 }
 
-func (s *Server) handleFilesystemDownload(req Request)(response Response) {
+func (s *Server) handleFilesystemDownload(dec *json.Decoder, enc *json.Encoder, req Request)(response Response) {
 	if req.FS==nil || req.TimeoutSec<1 || req.TimeoutSec>120 || req.WriteFS!=nil || len(req.Upload)!=0 ||
 		req.Command!="" || req.Mode!="" || req.StreamCancelAfter!=nil {
 		return Response{Error:"INVALID_REQUEST: bounded armored download required"}
@@ -140,7 +141,8 @@ func (s *Server) handleFilesystemDownload(req Request)(response Response) {
 	if string(capability.Data)!="OK" { return uncertain("invalid capability receipt") }
 	t,e:=startFilesystemManifest(l,guard,active.prompt,id,wire,manifest,true)
 	if e!=nil { return uncertain("download bootstrap not verified: "+e.Error()) }
-	data:=make([]byte,0,req.PayloadSize)
+	hasher:=sha256.New()
+	got:=0
 	var final FSResult
 	var known error
 	for _,part:=range parts {
@@ -154,17 +156,24 @@ func (s *Server) handleFilesystemDownload(req Request)(response Response) {
 			known=fmt.Errorf("CONFLICT: download size changed"); break
 		}
 		if part.Operation=="read" {
-			if len(result.Data)!=part.Length { known=fmt.Errorf("CONFLICT: short download chunk"); break }
-			data=append(data,result.Data...)
+			if len(result.Data)!=part.Length || len(result.Data)>MaxFSRead { known=fmt.Errorf("CONFLICT: short download chunk"); break }
+			chunk:=result
+			chunk.Operation="chunk"
+			chunk.Entries=nil
+			if enc.Encode(Response{Success:true,Data:chunk})!=nil { return uncertain("download chunk was not delivered") }
+			var ack Request
+			if dec.Decode(&ack)!=nil || ack.Action!="transfer-ack" || ack.Offset!=part.Offset { return uncertain("download chunk was not acknowledged") }
+			hasher.Write(result.Data)
+			got+=len(result.Data)
 		} else { final=result }
 	}
 	if e=t.close(); e!=nil || !verify() { return uncertain("download close or shell return not verified") }
 	safe=true
 	if known!=nil { return Response{Error:known.Error()} }
-	d:=sha256.Sum256(data)
-	if len(data)!=req.PayloadSize || final.SHA256!=hex.EncodeToString(d[:]) { return Response{Error:"CONFLICT: remote checksum differs from download"} }
+	sum:=hasher.Sum(nil)
+	if got!=req.PayloadSize || final.SHA256!=hex.EncodeToString(sum) { return Response{Error:"CONFLICT: remote checksum differs from download"} }
 	final.Operation="download"
-	final.Data=data
+	final.Data=nil
 	final.Offset=0
 	final.EOF=true
 	return Response{Success:true,Data:final}
@@ -173,19 +182,44 @@ func (s *Server) handleFilesystemDownload(req Request)(response Response) {
 // Return one bounded local JSON receipt. The remote side streams one
 // chunk at a time over a single verified lease. Local publication remains
 // the caller's responsibility.
-func (c *Client) FilesystemDownload(name string,r FSRequest,size int,timeout int,guard ShellGuard)(FSResult,error) {
+func (c *Client) FilesystemDownload(name string,r FSRequest,size int,timeout int,guard ShellGuard,w io.Writer)(FSResult,error) {
 	if r.Backend!=FSBackendArmored || r.Operation!="stat" || r.validate()!=nil || r.ExpectedInstance=="" ||
-		!validFSDigest(r.ExpectedVersion) || size<0 || size>MaxFSInlineFile || timeout<1 || timeout>120 {
+		!validFSDigest(r.ExpectedVersion) || size<0 || size>MaxFSInlineFile || timeout<1 || timeout>120 || w==nil {
 		return FSResult{},fmt.Errorf("INVALID_REQUEST: pinned armored download required")
 	}
-	v,e:=decodeTask[FSResult](c.send(Request{Action:"filesystem-stream-download",Name:name,FS:&r,PayloadSize:size,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context}))
-	if e!=nil { return FSResult{},e }
-	d:=sha256.Sum256(v.Data)
-	if v.Operation!="download" || v.Backend!=FSBackendArmored || !taskIDPattern.MatchString(v.OperationID) ||
-		v.InstanceID!=r.ExpectedInstance || v.ContextGeneration!=r.ExpectedGeneration || !bytes.Equal(v.Path,r.Path) ||
-		v.Metadata==nil || v.Metadata.Type!="file" || v.Metadata.Version!=r.ExpectedVersion || v.Metadata.Size!=int64(size) ||
-		len(v.Data)!=size || v.Offset!=0 || !v.EOF || v.SHA256!=hex.EncodeToString(d[:]) {
-		return FSResult{},fmt.Errorf("INTEGRITY: invalid download receipt")
+	conn,dec,enc,err:=c.dial(time.Duration(timeout)*time.Second + ClientDeadline)
+	if err!=nil { return FSResult{},err }
+	defer conn.Close()
+	if enc.Encode(Request{Version:ProtocolVersion,Action:"filesystem-stream-download",Name:name,FS:&r,PayloadSize:size,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context})!=nil {
+		return FSResult{},fmt.Errorf("download request was not sent")
 	}
-	return v,nil
+	hasher:=sha256.New()
+	written:=0
+	maxChunk:=0
+	for {
+		var resp Response
+		if dec.Decode(&resp)!=nil { return FSResult{},fmt.Errorf("download response unavailable") }
+		if !resp.Success { return FSResult{},fmt.Errorf("%s",resp.Error) }
+		part,e:=decodeTask[FSResult](&resp,nil)
+		if e!=nil { return FSResult{},e }
+		if part.Operation=="chunk" {
+			if len(part.Data)==0 || len(part.Data)>MaxFSRead || part.Offset!=int64(written) || written+len(part.Data)>size {
+				return FSResult{},fmt.Errorf("INTEGRITY: download chunk exceeds one read")
+			}
+			if _,e=w.Write(part.Data); e!=nil { return FSResult{},e }
+			hasher.Write(part.Data)
+			if len(part.Data)>maxChunk { maxChunk=len(part.Data) }
+			written+=len(part.Data)
+			if enc.Encode(Request{Action:"transfer-ack",Offset:part.Offset})!=nil { return FSResult{},fmt.Errorf("download acknowledgement was not sent") }
+			continue
+		}
+		if part.Operation!="download" || part.Backend!=FSBackendArmored || !taskIDPattern.MatchString(part.OperationID) ||
+			part.InstanceID!=r.ExpectedInstance || part.ContextGeneration!=r.ExpectedGeneration || !bytes.Equal(part.Path,r.Path) ||
+			part.Metadata==nil || part.Metadata.Type!="file" || part.Metadata.Version!=r.ExpectedVersion || part.Metadata.Size!=int64(size) ||
+			len(part.Data)!=0 || part.Offset!=0 || !part.EOF || written!=size || part.SHA256!=hex.EncodeToString(hasher.Sum(nil)) {
+			return FSResult{},fmt.Errorf("INTEGRITY: invalid download receipt")
+		}
+		part.MaxChunk=maxChunk
+		return part,nil
+	}
 }

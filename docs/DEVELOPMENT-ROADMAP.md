@@ -466,4 +466,4 @@ T3B validated at 42e2d9f (2026-12-09, 17/17, 183.9s). T4A persistent armored sta
 
 T4A validated at 6340cb7 (2026-12-09, 17/17, 184.0s). T4B1 raises armored writes to 1 MiB using 32 KiB digest-pinned packets, retains inline 4 KiB cap and existing metadata/authorization/commit guarantees. Validation pending; persistent downloads and larger streaming local API remain separate gates.
 
-T4B1 validated at e57b837 (2026-12-09, 17/17, 199.9s). T4B2 persistent armored download implemented: initial pinned stat, one exclusive helper for ranges and checksum, verified local no-replace publication. 1 MiB cap retained; local result buffered. Validation pending; larger streaming local API and throughput benchmarks follow.
+T4B1 validated at e57b837 (2026-12-09, 17/17, 199.9s). T4B2 persistent armored download validated at 59bdaf1 (2026-12-09, 17/17, 205.3s). T4B3 streams armored download and upload one acknowledged chunk at a time; the final socket message is a receipt without file bytes. The 1 MiB cap remains. Full-suite validation of T4B3 is still outstanding.

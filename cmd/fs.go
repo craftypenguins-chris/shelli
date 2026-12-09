@@ -126,11 +126,10 @@ func runFSDownload(session,remote,destination string)(downloadResult,error){
 	if fsBackend==daemon.FSBackendArmored {
 		left:=int(time.Until(deadline).Seconds())
 		if left<1 { return result,fmt.Errorf("download deadline exceeded") }
-		bulk,e:=client.FilesystemDownload(session,req,int(initial.Metadata.Size),left,fsGuard())
+		bulk,e:=client.FilesystemDownload(session,req,int(initial.Metadata.Size),left,fsGuard(),io.MultiWriter(f,h))
 		if e!=nil { return result,e }
 		if bulk.Metadata==nil || *bulk.Metadata!=*initial.Metadata { return result,fmt.Errorf("CONFLICT: download metadata changed") }
-		if _,e=io.MultiWriter(f,h).Write(bulk.Data); e!=nil { return result,e }
-		if bulk.SHA256!=hex.EncodeToString(h.Sum(nil)) { return result,fmt.Errorf("INTEGRITY: download checksum mismatch") }
+		if len(bulk.Data)!=0 || bulk.SHA256!=hex.EncodeToString(h.Sum(nil)) { return result,fmt.Errorf("INTEGRITY: download checksum mismatch") }
 	} else {
 	for offset:=int64(0); offset<initial.Metadata.Size; {
 		req.Operation="read"

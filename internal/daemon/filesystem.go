@@ -56,6 +56,7 @@ type FSResult struct {
 	Metadata *FSMetadata `json:"metadata,omitempty"`
 	Entries []FSEntry `json:"entries"`
 	Data []byte `json:"content_base64"`
+	MaxChunk int `json:"-"`
 	Offset int64 `json:"offset"`
 	EOF bool `json:"eof"`
 	SHA256 string `json:"sha256,omitempty"`
