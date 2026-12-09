@@ -141,6 +141,8 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	count:=0
 	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
 	if count>=maxMachineOperations { s.mu.Unlock(); return Response{Error:"machine operation capacity reached"} }
+	if !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds { resp:=s.denyPolicyLocked(h,"machine_capacity_or_deadline"); s.mu.Unlock(); return resp }
+	if !s.admitAuditLocked(h,"machine_operation") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	instance,generation:=m.instance,m.generation
 	h.agentBusy=true
 	h.privateMode=true
