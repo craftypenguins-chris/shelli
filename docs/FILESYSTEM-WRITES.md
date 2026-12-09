@@ -77,7 +77,7 @@ directory recursion, or arbitrary cleanup. Preserve required metadata
 or reject. Race-safe containment and true compare-and-swap against
 noncooperating writers are not promised by shell-level checks.
 
-Phase 7A regression pending. Existing machine fixtures exercise
+Phase 7A validated at 0b41199 on 2026-12-09 (17 suites, 112.9s). Existing machine fixtures exercise
 outbound round trips across local, Teleport, sudo and Docker; unit
 tests cover chunk boundaries, pin validation, default deny and grant
 invalidation. Lifecycle integration tests exercise configured grants,
@@ -98,5 +98,72 @@ Fatal write errors, lost context and timeouts still quarantine the
 session; private capture stays latched. Task-control writes retain their
 existing one-shot behavior. Round number and fixed transport/lease
 errors are returned on uncertain completion without dumping the frame.
-Short-write/backpressure unit tests added. Actual sudo failure cause
-not independently established; full regression must validate correction.
+Short-write/backpressure unit tests added. Actual sudo failure cause was not independently established; the full regression passed after the correction at 0b41199.
+
+## Phase 7B — staged write MVP (validation pending)
+
+After granting write access, explicitly create a previously absent file:
+
+    shelli fs write SESSION /absolute/path --from ./source --create \
+      --expect-instance INSTANCE --expect-generation GENERATION --expect-context TOKEN
+
+For replacement, omit --create and provide both the metadata version from
+fs stat and SHA-256 from fs checksum, captured in the same context:
+
+    shelli fs write SESSION /absolute/path --from ./source \
+      --expect-instance INSTANCE --expect-generation GENERATION --expect-context TOKEN \
+      --expect-version VERSION --expect-sha256 OLD_SHA256 --json
+
+Revoke the grant after use. Never self-grant or automatically retry a write.
+The daemon admits one write transaction at a time across sessions and holds
+one private exclusive session lease from capability probe through staging,
+publication and final verified shell return. It checks the grant on every
+mutation dispatch, including continuation of a partial PTY write, and performs
+another admission audit immediately before the commit round. Revocation after
+the complete commit command is dispatched cannot recall it. No file contents,
+paths or encoded payloads enter ordinary Shelli terminal history or audit;
+external transport recordings and remote shell/process memory may contain them.
+
+The new write backend requires Linux, Python 3 with standard-library Linux
+filesystem functions, and the existing machine protocol tools including GNU
+stat. No remote dependency installation or persistent helper is performed.
+Constant daemon-owned Python source is compressed solely to fit the existing
+physical frame limit, and data/path arguments are base64 or literal quoted.
+The first backend deliberately supports ext2/ext3/ext4 (GNU ext2/ext3 label),
+XFS, Btrfs, tmpfs, overlayfs and ZFS only. Other or unknown filesystems fail
+closed. Maximum new content 4096 bytes; 384-byte outbound chunks; total
+operation deadline 1–30 seconds subject to daemon policy; effective path length
+may be less than the 512-byte API maximum because of the 3500-byte frame cap.
+
+Each round reopens the destination parent through directory descriptors with
+O_NOFOLLOW, checks the parent and stage device/inode pins, and does not resolve
+symlink ancestors. The stage is a random exclusive .shelli-stage-OPERATION_ID
+file in the destination directory with mode 0600. Appends verify exact size
+progress; commit checks the complete stage length and SHA-256, syncs the file,
+and uses hard-link publication for create-only (never overwrite) or same-dir
+rename for replacement, then syncs the parent directory. Existing destination
+metadata and content are rechecked immediately before replacement. The MVP
+only replaces regular mode-0600 files owned by the active UID, matching the
+stage GID, with one link and no xattrs. Files above the read backend limit,
+symlinks, hard links, special files, other ownership/modes, ACLs/xattrs and
+SELinux labels are rejected rather than silently discarded. Timestamps and
+inode change on successful replacement. Broader metadata preservation is 7C.
+
+The API is not a filesystem security boundary. Use trusted parent directories;
+other same-UID processes or noncooperating writers can race final name checks
+and publication. No true external-writer CAS or adversarial directory guarantee.
+Parent directory moves, mount changes, immutable flags, process crashes, and
+filesystem-specific durability semantics are not eliminated. A confirmed
+pre-publication rejection triggers removal of only the pinned staging inode
+while the original context is verifiable. On ambiguous delivery, publication,
+cleanup or final return, quarantine and report OUTCOME_UNKNOWN, with operation
+ID and possible stage pathname when available. Do not automatically delete an
+unverified stage or retry. Inspect the destination and the named stage in the
+original authorized context. A daemon response loss also means unknown outcome.
+A verified receipt means the stage was published and synced, not that no
+external process can subsequently change it.
+
+Full validation pending: actual helper, frame size, private create/replace,
+wrong old digest, stale version, grant denial/revocation, no-overwrite,
+unsupported metadata, stage cleanup, local/Teleport/sudo/Docker fixture tests.
+No patch, delete, chmod, chown or directory mutation APIs are added.
