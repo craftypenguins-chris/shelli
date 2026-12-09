@@ -35,6 +35,9 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if h.agentBusy || h.agentPoisoned || h.privateMode || h.screen!=nil || len(m.stack)==0 || s.filesystemWriter || !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds {
 		s.mu.Unlock(); return Response{Error:"BUSY_OR_POLICY_LIMIT"}
 	}
+	count:=0
+	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
+	if count>=maxMachineOperations { s.mu.Unlock(); return Response{Error:"BUSY: private operation capacity reached"} }
 	active:=m.stack[len(m.stack)-1]
 	guard:=ShellGuard{Context:active.Token}
 	mode:="replace"; if r.Create { mode="create" }
