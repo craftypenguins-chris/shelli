@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/schovi/shelli/internal/daemon"
@@ -20,6 +21,10 @@ var fsGeneration int
 
 func filesystemRequest(op,path string) daemon.FSRequest {
 	return daemon.FSRequest{Operation:op,Path:[]byte(path),ExpectedInstance:fsInstance,ExpectedGeneration:fsGeneration,ExpectedVersion:fsVersion}
+}
+
+func safeFSName(data []byte) string {
+	return strings.NewReplacer("\n","\\x0a","\t","\\x09").Replace(safeTaskText(data))
 }
 
 func fsGuard() daemon.ShellGuard { return daemon.ShellGuard{Host:fsHost,User:fsUser,Context:fsContext} }
@@ -61,9 +66,9 @@ func newFSCommand(op string)*cobra.Command {
 		switch op {
 		case "stat":
 			m:=r.Metadata
-			fmt.Printf("%s\t%s\t%d bytes\tmode %04o\tuid %d\tgid %d\nVersion: %s\n",safeTerminalText(string(r.Path)),m.Type,m.Size,m.Mode,m.UID,m.GID,m.Version)
+			fmt.Printf("%s\t%s\t%d bytes\tmode %04o\tuid %d\tgid %d\nVersion: %s\n",safeFSName(r.Path),m.Type,m.Size,m.Mode,m.UID,m.GID,m.Version)
 		case "ls":
-			for _,entry:=range r.Entries { fmt.Printf("%s\t%s\n",entry.Type,safeTaskText(entry.Name)) }
+			for _,entry:=range r.Entries { fmt.Printf("%s\t%s\n",entry.Type,safeFSName(entry.Name)) }
 		case "checksum":
 			fmt.Println(r.SHA256)
 		}
