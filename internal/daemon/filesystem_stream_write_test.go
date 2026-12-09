@@ -91,19 +91,31 @@ func TestFilesystemArmoredWriteLongPath(t *testing.T) {
 }
 
 func TestFilesystemArmoredWriteRevokedAfterStage(t *testing.T) {
+	testFilesystemArmoredWriteRevoked(t,1)
+}
+
+func TestFilesystemArmoredWriteRevokedAfterAppend(t *testing.T) {
+	testFilesystemArmoredWriteRevoked(t,2)
+}
+
+func testFilesystemArmoredWriteRevoked(t *testing.T,pauseAt int) {
+	t.Helper()
 	c,st,grant:=setupArmoredWriteFixture(t)
 	dir:=privateTestDir(t)
 	targetDir:=filepath.Join(dir,"target")
 	if err:=os.Mkdir(targetDir,0700); err!=nil { t.Fatal(err) }
 	realPython,err:=exec.LookPath("python3")
 	if err!=nil { t.Fatal(err) }
-	marker,release:=filepath.Join(dir,"stage-done"),filepath.Join(dir,"release")
-	// Only the first fixed write producer is paused after its successful
-	// execution. The outer protocol worker and capability probe are not
-	// intercepted. The test owns the shim, directory and local session.
+	marker,release:=filepath.Join(dir,"checkpoint"),filepath.Join(dir,"release")
+	counter:=filepath.Join(dir,"count")
+	// Pause after the stage or append child, before its receipt. The outer
+	// worker and capability probe are not intercepted. The test owns all
+	// paths, processes and the disposable local session.
 	script:="#!/bin/bash\nif [[ $1 == -c && $2 == 'import zlib,base64;exec('* ]]; then\n"+
 		"  "+bashQuote(realPython)+" \"$@\"; rc=$?\n"+
-		"  if [[ ! -e "+bashQuote(marker)+" ]]; then\n"+
+		"  n=0; if [[ -f "+bashQuote(counter)+" ]]; then read -r n < "+bashQuote(counter)+"; fi\n"+
+		"  n=$((n+1)); printf '%s\\n' \"$n\" > "+bashQuote(counter)+"\n"+
+		"  if [[ $n == "+strconv.Itoa(pauseAt)+" ]]; then\n"+
 		"    : > "+bashQuote(marker)+"\n"+
 		"    while [[ ! -e "+bashQuote(release)+" ]]; do sleep 0.02; done\n"+
 		"  fi\n  exit \"$rc\"\nfi\nexec "+bashQuote(realPython)+" \"$@\"\n"
@@ -122,6 +134,12 @@ func TestFilesystemArmoredWriteRevokedAfterStage(t *testing.T) {
 		if time.Now().After(deadline) { t.Fatal("stage checkpoint unavailable") }
 		time.Sleep(10*time.Millisecond)
 	}
+	entries,err:=os.ReadDir(targetDir)
+	if err!=nil || len(entries)!=1 || !strings.HasPrefix(entries[0].Name(),".shelli-stage-") { t.Fatal("expected only pinned stage at checkpoint") }
+	info,err:=entries[0].Info()
+	wantSize:=int64(0)
+	if pauseAt==2 { wantSize=int64(len(req.Data)) }
+	if err!=nil || info.Size()!=wantSize { t.Fatal("unexpected stage size before revocation") }
 	if _,err=c.FilesystemWriteGrant("armored-write",st.InstanceID,st.Generation,st.Token,0,true); err!=nil { t.Fatal(err) }
 	if err=os.WriteFile(release,nil,0600); err!=nil { t.Fatal(err) }
 	select {
@@ -129,7 +147,7 @@ func TestFilesystemArmoredWriteRevokedAfterStage(t *testing.T) {
 		if e==nil || !strings.Contains(e.Error(),"WRITE_AUTHORIZATION_LOST") { t.Fatalf("revoked write: %v",e) }
 	case <-time.After(25*time.Second): t.Fatal("revoked write did not finish")
 	}
-	entries,err:=os.ReadDir(targetDir)
+	entries,err=os.ReadDir(targetDir)
 	if err!=nil || len(entries)!=0 { t.Fatal("revocation published destination or left stage") }
 	out,err:=c.ShellExec("armored-write","printf healthy",5)
 	if err!=nil || out.Output!="healthy" { t.Fatalf("context not restored after revocation: %v",err) }
