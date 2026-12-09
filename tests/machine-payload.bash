@@ -32,11 +32,27 @@ PY
   printf '%s' "$result" | python3 -c 'import sys,json,hashlib; r=json.load(sys.stdin); assert r["size"]==4096 and r["sha256"]==hashlib.sha256(bytes(range(256))*16).hexdigest(); assert not r["data_base64"]' || { rm -f -- "$fixture"; fail "upload probe integrity failed"; }
   expect_fail "$bin" machine upload-probe "$session" --from "$fixture" --expect-context wrong
   rm -f -- "$fixture"
+  # Raw mode is an explicit experimental gate; this suite owns disposable
+  # sessions. Do not run it automatically against a production shell.
+  expect_fail "$bin" machine raw-probe "$session" --size 0
+  expect_fail "$bin" machine raw-probe "$session" --disposable --size 65537
+  expect_fail "$bin" machine raw-probe "$session" --disposable --expect-context wrong
+  for size in 0 256 65536; do
+    result=$("$bin" machine raw-probe "$session" --disposable --size "$size" --json --expect-context "$original") || fail "raw PTY diagnostic failed at size $size"
+    printf '%s' "$result" | python3 -c '
+import sys,json,hashlib
+r=json.load(sys.stdin)
+n=int(sys.argv[1])
+assert r["size"]==n and r["backend"]=="raw-pty-v1" and r["terminal_restored"]
+assert r["sha256"]==hashlib.sha256((bytes(range(256))*256)[:n]).hexdigest()
+assert not r["data_base64"]
+' "$size" || fail "raw PTY receipt invalid"
+  done
   after=$("$bin" read "$session" --all --json)
   [[ $before == "$after" ]] || fail "private machine traffic changed terminal history"
   expect_fail "$bin" machine probe "$session" --size 65537
   expect_fail "$bin" machine probe "$session" --expect-context wrong
   [[ $("$bin" context "$session") == "$original" ]] || fail "machine operation changed context"
   [[ $("$bin" exec "$session" --shell 'printf healthy') == healthy ]] || fail "normal execution after machine probe failed"
-  echo "PASS: private binary payload, checksum, limits and unchanged local history ($session)"
+  echo "PASS: private binary payload, raw PTY round trips, terminal restoration and unchanged local history ($session)"
 }
