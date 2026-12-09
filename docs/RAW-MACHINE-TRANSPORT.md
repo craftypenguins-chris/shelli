@@ -167,3 +167,11 @@ sessions with nonsensitive fixtures only; this is not a production transfer
 API. T2B will address helper-failure containment, verified cancellation and
 structured operations; T3 migrates filesystem APIs only after validation.
 T2A integrated regression pending.
+
+## T2A validated; T2B foreground containment and structured diagnostics
+
+T2A validated at c47ed32 on 2026-12-09: all 17 suites passed, zero failed or skipped, 135.6s (results-kd2cjhuc). All four context types passed the armored stream fixture.
+
+T2B adds a foreground Bash subshell failure gate around the fixed Python worker. If that worker returns unsuccessfully (including worker SIGKILL), the gate attempts raw/no-echo settings, emits a nonce-bound failure indication, and parks while consuming and discarding terminal input in bounded reads. It does not return a prompt or evaluate received bytes. A local disposable PTY experiment confirmed that a killed worker did not release the gate or execute a subsequently submitted harmless sentinel command. This is not an independent sandbox: simultaneous destruction of the gate, job-control/relay failure, or transport loss can defeat containment; remote cleanup after disconnection is not guaranteed. Failure leaves the session quarantined, and the operator must destroy/recreate it. Do not use this diagnostic against production sessions or with sensitive data. A parked gate may remain until the underlying session/process is terminated; never type recovery commands into it.
+
+The helper now supports fixed echo and hash operations. `--operation hash` returns only per-packet and aggregate digest receipts (no echoed payload). `--cancel-after N` performs planned cancellation after N acknowledged packets, including N=0; C/K packets carry the accepted-prefix digest. Cancellation is not asynchronous, does not use terminal Ctrl+C, and no unsent suffix is transmitted. Success/cancellation both require exact receipts, close, verified terminal restoration and original context. No generic remote commands, filesystem paths or mutations are accepted by this protocol. Existing filesystem APIs still use their validated inline backend. Full Go and cumulative integration validation pending; next gate is live cancellation/cleanup and structured filesystem migration, not arbitrary raw command execution.
