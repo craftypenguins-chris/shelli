@@ -27,6 +27,12 @@ func TestFilesystemRequestValidation(t *testing.T) {
 }
 
 func TestFilesystemManagedRead(t *testing.T) {
+	for _,backend:=range []string{FSBackendInline,FSBackendArmored} {
+		t.Run(backend,func(t *testing.T){ testFilesystemManagedRead(t,backend) })
+	}
+}
+
+func testFilesystemManagedRead(t *testing.T,backend string) {
 	if runtime.GOOS!="linux" { t.Skip("GNU/Linux filesystem backend") }
 	dir:=privateTestDir(t)
 	name:=filepath.Join(dir,"weird ' ; $(printf nope)\n\xff")
@@ -48,16 +54,20 @@ func TestFilesystemManagedRead(t *testing.T) {
 	session:="fs-fixture"
 	initial:=createManaged(t,c,session,host,user,"")
 	waitManagedPrompt(t,c,session,initial)
-	if _,err:=c.Filesystem(session,FSRequest{Operation:"capabilities"},5,ShellGuard{}); err==nil { t.Fatal("unbound filesystem accepted") }
+	if _,err:=c.Filesystem(session,FSRequest{Backend:backend,Operation:"capabilities"},5,ShellGuard{}); err==nil { t.Fatal("unbound filesystem accepted") }
 	initial,err:=c.BindContext(session,5)
 	if err!=nil { t.Fatal(err) }
 	guard:=ShellGuard{Context:initial.Token}
-	call:=func(r FSRequest)(FSResult,error){ return c.Filesystem(session,r,10,guard) }
+	call:=func(r FSRequest)(FSResult,error){ r.Backend=backend; return c.Filesystem(session,r,10,guard) }
 	if _,err=call(FSRequest{Operation:"capabilities"}); err!=nil { t.Fatal(err) }
 	before,_,err:=c.Read(session,"all",0,0)
 	if err!=nil { t.Fatal(err) }
 	meta,err:=call(FSRequest{Operation:"stat",Path:[]byte(name)})
-	if err!=nil || meta.Metadata==nil || meta.Metadata.Size!=int64(len(want)) || meta.Metadata.Mode!=0600 || meta.Metadata.Type!="file" { t.Fatalf("stat: %+v %v",meta.Metadata,err) }
+	if err!=nil || meta.Metadata==nil || meta.Metadata.Size!=int64(len(want)) || meta.Metadata.Mode!=0600 || meta.Metadata.Type!="file" || meta.Backend!=backend { t.Fatalf("stat: %+v %v",meta.Metadata,err) }
+	if backend==FSBackendArmored {
+		inline,e:=c.Filesystem(session,FSRequest{Backend:FSBackendInline,Operation:"stat",Path:[]byte(name)},10,guard)
+		if e!=nil || inline.Metadata==nil || *inline.Metadata!=*meta.Metadata { t.Fatalf("cross-backend metadata mismatch: %v",e) }
+	}
 	req:=FSRequest{Operation:"read",Path:[]byte(name),Length:MaxFSRead,ExpectedVersion:meta.Metadata.Version,ExpectedInstance:meta.InstanceID,ExpectedGeneration:meta.ContextGeneration}
 	first,err:=call(req)
 	if err!=nil || first.EOF || !bytes.Equal(first.Data,want[:MaxFSRead]) {
