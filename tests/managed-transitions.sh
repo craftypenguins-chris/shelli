@@ -98,6 +98,10 @@ if ((sudo_mode)); then
   check_machine_payload "$name"
   source "$root/tests/filesystem.bash"
   check_filesystem "$name"
+  if [[ ${SHELLI_TEST_FS_WRITE:-0} == 1 ]]; then
+    source "$root/tests/filesystem-write.bash"
+    check_filesystem_write "$name"
+  fi
 fi
 parent=$("$bin" context "$name")
 if [[ -n $container ]]; then
@@ -113,6 +117,10 @@ if [[ -n $container ]]; then
   check_machine_payload "$name"
   source "$root/tests/filesystem.bash"
   check_filesystem "$name"
+  if [[ ${SHELLI_TEST_FS_WRITE:-0} == 1 ]]; then
+    source "$root/tests/filesystem-write.bash"
+    check_filesystem_write "$name"
+  fi
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
   echo "PASS: Docker entry and exact parent restoration"
