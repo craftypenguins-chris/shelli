@@ -64,7 +64,7 @@ func TestFilesystemManagedRead(t *testing.T) {
 		// Only on failure: inspect the same GNU pipeline in the bound
 		// disposable fixture. Discard file bytes; stderr may name ONLY
 		// this synthetic test path. No production FS RPC exposes stderr.
-		diagnostic:="( export LC_ALL=C; set -o pipefail; p="+bashQuote(name)+"; command dd if=\"$p\" iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=0 count=61440 status=none | command base64 -w0 >/dev/null; builtin printf '\\nPIPESTATUS: %s\\n' \"${PIPESTATUS[*]}\" )"
+		diagnostic:="( export LC_ALL=C; set -o pipefail; p="+bashQuote(name)+"; x=$(command dd if=\"$p\" iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=0 count=61440 status=none | command base64 -w0; builtin printf '.%s.%s' \"${PIPESTATUS[@]}\"); v=${x##*.}; x=${x%.*}; u=${x##*.}; x=${x%.*}; builtin printf '\\nPIPESTATUS: %s %s; encoded length: %s\\n' \"$u\" \"$v\" \"${#x}\" )"
 		out,diagErr:=c.ShellExec(session,diagnostic,5)
 		if out!=nil { t.Logf("synthetic fixture read diagnostic: %q (exit %d)",out.Output,out.ExitCode) }
 		if diagErr!=nil { t.Logf("fixture diagnostic unavailable: %v",diagErr) }
