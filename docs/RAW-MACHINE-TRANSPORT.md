@@ -134,3 +134,36 @@ sequence can occur in arbitrary data. T2 must use a negotiated relay-safe
 encoding or clean byte stream with failure containment before enabling
 arbitrary outbound data. Do not reuse the T1 probe as an upload API.
 Full Docker and cumulative validation pending.
+
+## T1 validated; T2A armored multi-packet foundation
+
+At 80f91d4 on 2026-12-09, all 17 cumulative suites passed, zero failed/skipped,
+134.3s (results-kjsgrgco). Raw 64 KiB probes and Phase 7B staged writes
+passed in local, Teleport, sudo and Docker contexts. The reserved Docker
+detach correction passed; T1 remains diagnostic-only.
+
+T2A implements `machine stream-probe SESSION --disposable --from FILE --json`.
+One guarded foreground helper handles up to 256 KiB in 64 KiB decoded chunks.
+The entire request and response wire uses only ASCII letters, digits, hyphen
+and underscore. Header SLA2 + nonce(32) + kind(1) + sequence(8 hex) + length
+(8 hex) + SHA-256(64 hex) = 117 bytes, followed by canonical unpadded
+base64url data. READY R0, P/D chunks starting at 1, Q/A close with the
+aggregate SHA-256. No newline, shell syntax or control characters are
+introduced by arbitrary input, including Docker detach sequences. The helper
+checks the header, exact expected sizes, canonical encoding and digest;
+the daemon incrementally matches the exact expected response. Only one
+packet is outstanding, using the existing nonblocking partial-write lease.
+Bootstrap is hash checked and still bounded to 3500 bytes. Final ACK,
+outer completion, prompt, settings comparison and context verification are
+required. No remote file mutation or arbitrary code is accepted. Client
+validates the entire bounded receipt and emits only metadata.
+
+T2A mitigates relay escape and control-character injection on helper failure;
+it does not guarantee safe continuation or prevent shell input accumulation,
+remote shell history, external recording, unusual readline bindings or
+relay-specific printable escape handling. A failure quarantines the session;
+no new input, retry, fallback or recovery command is sent. Use disposable
+sessions with nonsensitive fixtures only; this is not a production transfer
+API. T2B will address helper-failure containment, verified cancellation and
+structured operations; T3 migrates filesystem APIs only after validation.
+T2A integrated regression pending.
