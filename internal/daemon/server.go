@@ -434,7 +434,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleMachineProbe(req)
 	case "machine-stream-status", "machine-stream-cancel":
 		resp = s.handleStreamControl(req)
-	case "machine-raw-probe", "machine-stream-probe":
+	case "machine-raw-probe", "machine-stream-probe", "filesystem-stream-readonly":
 		resp = s.handleRawProbe(req)
 	case "machine-upload-probe":
 		resp = s.handleUploadProbe(req)
