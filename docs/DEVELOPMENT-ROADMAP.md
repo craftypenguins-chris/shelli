@@ -455,3 +455,5 @@ T2B failure containment/structured operations, T3 filesystem migration and T4
 bulk benchmarks remain pending. See RAW-MACHINE-TRANSPORT.md.
 
 T2A validated at c47ed32 (2026-12-09, 17/17, 135.6s). T2B foreground worker-failure containment, fixed echo/hash operations and planned packet-boundary cancellation implemented; regression pending. Local disposable PTY worker-kill experiment passed. Live cancellation and remote failure-cleanup guarantees remain separate validation work before production filesystem migration.
+
+T2B validated at c664bb8 (2026-12-09, 17/17, 150.5s). T2C live pinned stream cancellation, acknowledged progress metadata and fail-stop local launcher lifecycle implemented; regression pending. Status is in-memory, cancellation is boundary-based, remote process cleanup after transport loss is not guaranteed. T3 filesystem migration is the next gate if this regression passes.
