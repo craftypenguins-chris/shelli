@@ -14,7 +14,7 @@ import (
 func TestFilesystemTransactionBootstrap(t *testing.T) {
 	id:=strings.Repeat("a",32)
 	guard:=ShellGuard{Context:"cp-craftytools-dev.core.craftypenguins.ca|cp-chris|5015|12345678|12345678-1234-1234-1234-123456789012|pid:[4026531836]|mnt:[4026531832]"}
-	r:=FSWriteRequest{Backend:FSBackendArmored,Path:[]byte("/tmp/"+strings.Repeat("\xff",253)+"/"+strings.Repeat("\xfe",253)),Data:rawFixture(MaxFSWriteBytes),ExpectedVersion:strings.Repeat("b",64),ExpectedSHA256:strings.Repeat("c",64)}
+	r:=FSWriteRequest{Backend:FSBackendArmored,Path:[]byte("/tmp/"+strings.Repeat("\xff",253)+"/"+strings.Repeat("\xfe",253)),Data:rawFixture(MaxFSArmoredWriteBytes),ExpectedVersion:strings.Repeat("b",64),ExpectedSHA256:strings.Repeat("c",64)}
 	manifest,err:=filesystemWriteManifest(r,id,id+":1234:512:","replace",fsWriteHash(r.Data))
 	if err!=nil { t.Fatal(err) }
 	wire,err:=filesystemTransactionWire(id,manifest,30,guard)
@@ -22,7 +22,9 @@ func TestFilesystemTransactionBootstrap(t *testing.T) {
 	t.Logf("persistent transaction: %d-byte manifest, %d-byte bootstrap",len(manifest),len(wire))
 	if len(wire)>3500 || strings.Count(wire,"\n")!=1 || len(manifest)<=3500 { t.Fatal("unexpected manifest or physical frame size") }
 	var plan map[string][]string
-	if err=json.Unmarshal(manifest,&plan); err!=nil || len(plan)!=4 { t.Fatal("invalid manifest") }
+	if err=json.Unmarshal(manifest,&plan); err!=nil || len(plan)!=5 { t.Fatal("invalid manifest") }
+	if len(plan["H"])!=32 || plan["W"][7]!="" { t.Fatal("manifest embeds data or missing chunk digests") }
+	for i,d:=range plan["H"] { if d!=fsWriteHash(r.Data[i*fsArmoredWriteChunk:(i+1)*fsArmoredWriteChunk]) { t.Fatal("manifest chunk digest mismatch") } }
 	for _,op:=range []string{"S","W","C","D"} {
 		argv:=plan[op]
 		if len(argv)<7 || argv[0]!="python3" || argv[1]!="-c" || argv[4]!=id || argv[5]!="-" || argv[6]!="-" { t.Fatalf("invalid %s argv",op) }
@@ -112,4 +114,41 @@ func TestFilesystemTransactionSingleHelper(t *testing.T) {
 	lines:=strings.Split(strings.TrimSpace(string(b)),"\n")
 	if len(lines)!=4 || lines[0]!="helper" || !strings.HasPrefix(lines[1],"child ") || lines[1]!=lines[2] || lines[1]!=lines[3] { t.Fatalf("expected one worker with three children, got %q",b) }
 	if got,err:=os.ReadFile(path); err!=nil || !bytes.Equal(got,req.Data) { t.Fatal("published data mismatch") }
+}
+
+
+func TestFilesystemBulkWrite(t *testing.T) {
+	c,st,grant:=setupArmoredWriteFixture(t)
+	dir:=privateTestDir(t)
+	guard:=ShellGuard{Context:st.Token}
+	grant()
+	data:=rawFixture(MaxFSArmoredWriteBytes)
+	// Distinguish the chunks so that reordering and replay cannot pass.
+	for i:=0;i<len(data);i+=fsArmoredWriteChunk { data[i]=byte(i/fsArmoredWriteChunk) }
+	req:=FSWriteRequest{Backend:FSBackendArmored,Path:[]byte(filepath.Join(dir,"bulk")),Data:data,Create:true}
+	if err:=req.validate(); err!=nil { t.Fatal(err) }
+	tooLarge:=req
+	tooLarge.Data=make([]byte,MaxFSArmoredWriteBytes+1)
+	if tooLarge.validate()==nil { t.Fatal("oversized armored write accepted") }
+	inline:=req
+	inline.Backend=FSBackendInline
+	if inline.validate()==nil { t.Fatal("oversized inline write accepted") }
+	before,_,err:=c.Read("armored-write","all",0,0)
+	if err!=nil { t.Fatal(err) }
+	out,err:=c.FilesystemWrite("armored-write",req,30,guard,st.InstanceID,st.Generation)
+	if err!=nil || !out.Created || out.Size!=len(data) || out.SHA256!=fsWriteHash(data) { t.Fatalf("bulk create: %+v %v",out,err) }
+	if got,err:=os.ReadFile(string(req.Path)); err!=nil || !bytes.Equal(got,data) { t.Fatal("bulk data mismatch") }
+	meta,err:=c.Filesystem("armored-write",FSRequest{Backend:FSBackendArmored,Operation:"stat",Path:req.Path},10,guard)
+	if err!=nil || meta.Metadata==nil { t.Fatalf("bulk stat: %v",err) }
+	req.Create=false
+	req.ExpectedVersion=meta.Metadata.Version
+	req.ExpectedSHA256=fsWriteHash(data)
+	req.Data=rawFixture(fsArmoredWriteChunk+17)
+	out,err=c.FilesystemWrite("armored-write",req,30,guard,st.InstanceID,st.Generation)
+	if err!=nil || out.Created || out.Size!=len(req.Data) { t.Fatalf("bulk replace: %+v %v",out,err) }
+	if got,err:=os.ReadFile(string(req.Path)); err!=nil || !bytes.Equal(got,req.Data) { t.Fatal("bulk replacement mismatch") }
+	entries,err:=os.ReadDir(dir)
+	if err!=nil || len(entries)!=1 { t.Fatal("staging artifacts remain") }
+	after,_,err:=c.Read("armored-write","all",0,0)
+	if err!=nil || before!=after { t.Fatal("bulk data leaked to terminal history") }
 }
