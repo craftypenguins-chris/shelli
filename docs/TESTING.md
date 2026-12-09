@@ -180,3 +180,11 @@ rejected before dispatch in all three write integration suites. Separate
 commit scripts and compact literal-word encoding retain the 3500-byte
 limit. Added frame length and quoting cases, exact conflict/denial checks,
 and round-specific preflight byte diagnostics. Full regression pending.
+
+Raw transport T1: targeted tests include TestRawProtocol*,
+TestRawProbeBootstrapFrame, TestManagedRawProbe and
+TestRawHelperRestoresOnFailure. Existing disposable machine fixtures
+exercise raw-probe 0/256/65536 bytes in local/Teleport/sudo/Docker contexts,
+with context, terminal restoration, digest and transcript assertions.
+Explicit --disposable acknowledgement is required; no production targets.
+Full regression and Phase 7B corrected write validation pending.
