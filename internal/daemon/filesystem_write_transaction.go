@@ -47,7 +47,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	// remote side effect. Paths and code are daemon-built single lines.
 	worst:=strings.Repeat("9",20)+":"+strings.Repeat("9",20)
 	stage:=fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-",mode)...)
-	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommit,fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
+	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
 	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
 	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
 	fits:=func(p string)bool { return len(guardedShellFrame(id,machineCommand(id,p),guard))<=3500 }
