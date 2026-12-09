@@ -105,6 +105,10 @@ source "$root/tests/machine-payload.bash"
 check_machine_payload task-a
 source "$root/tests/filesystem.bash"
 check_filesystem task-a
+if [[ ${SHELLI_TEST_FS_WRITE:-0} == 1 ]]; then
+  source "$root/tests/filesystem-write.bash"
+  check_filesystem_write task-a
+fi
 pending=$("$bin" exec task-a --shell --detach 'sleep 30')
 "$bin" daemon restart --force
 status=$("$bin" task status "$pending" --json)
