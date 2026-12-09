@@ -90,7 +90,7 @@ try:
    allowed="WCD" if result==b"OK" else "D"
    if allowed=="WCD": off+=len(b)
   elif op=="C": allowed="D" if result.startswith(b"ERR:") else ""
-  else: state="done"
+  else: allowed=""
   digest.update(sha(result).digest())
   send(b"F",q,result)
  if not ok: raise ValueError()
