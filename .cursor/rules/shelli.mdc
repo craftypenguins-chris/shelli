@@ -111,3 +111,9 @@ never print raw untrusted bytes to a terminal. Inspect dropped_bytes and
 history_failed indicators before relying on history. Retained history is
 bounded and eviction is permanent; archive quota refusal does not delete
 prior archives. Use private machine payloads for binary transfer.
+
+Respect daemon operation policy and audit failure indicators. Never work
+around a policy denial with raw shell code, a different launcher or a
+new daemon. API policy is not OS authorization. Inspect configured ceilings
+and use explicitly allowed deadlines; do not bypass strict audit failures.
+Cleanup APIs remain available subject to existing ownership checks.
