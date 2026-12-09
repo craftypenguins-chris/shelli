@@ -57,17 +57,18 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommitSource(r.Create),fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
 	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppendSource(armored),fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
 	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
+	var manifest []byte
+	var transactionWire string
+	if armored {
+		manifest,err=filesystemWriteManifest(r,id,prefix,mode,hash)
+		if err==nil { transactionWire,err=filesystemTransactionWire(id,manifest,req.TimeoutSec,guard) }
+		if err!=nil { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: "+err.Error()} }
+	}
 	for _,frame:=range []struct{name,producer string}{
 		{"stage",stage},{"commit",commit(worst,worst)},{"cleanup",cleanup(worst,worst)},
 		{"append",appendChunk(worst,worst,4096,make([]byte,chunkSize))},
 	} {
-		if armored {
-			if _,e:=filesystemArmoredWire(id,frame.producer,req.TimeoutSec,guard); e!=nil {
-				s.mu.Unlock()
-				return Response{Error:fmt.Sprintf("INVALID_REQUEST: armored write %s preflight: %v",frame.name,e)}
-			}
-			continue
-		}
+		if armored { continue }
 		n:=len(guardedShellFrame(id,machineCommand(id,frame.producer),guard))
 		if n>3500 {
 			s.mu.Unlock()
@@ -97,8 +98,8 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		s.refreshManagedLocked(h,time.Now())
 	}()
 	if err:=l.waitPrompt(active.prompt); err!=nil { return unknown("prompt unavailable before dispatch") }
-	useArmored:=false // capability check uses the bounded inline protocol
-	round:=func(producer string,mutation bool)(string,error){
+	var transaction *filesystemTransaction
+	round:=func(producer string,mutation bool,op byte)(string,error){
 		rid,e:=newFrameID(); if e!=nil { return "",e }
 		ll:=l
 		ll.requireWriteGrant=mutation
@@ -108,10 +109,10 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		s.mu.Unlock()
 		if !allowed { return "",fmt.Errorf("authorization or context no longer valid") }
 		if !grantOK {
-			if useArmored { return "",errArmoredWriteNotAdmitted }
+			if transaction!=nil { return "",errArmoredWriteNotAdmitted }
 			return "",fmt.Errorf("authorization or context no longer valid")
 		}
-		if useArmored { return s.filesystemArmoredWriteRound(l,guard,active.prompt,producer,mutation,req.TimeoutSec) }
+		if transaction!=nil { return transaction.step(op) }
 		out,e:=s.privateRound(ll,rid,machineCommand(rid,producer),guard,active.prompt,maxMachineFrame)
 		if e!=nil || out.GuardRejected || out.ExitCode!=0 { return "",fmt.Errorf("private write round not verified") }
 		v,e:=decodeMachine(rid,out)
@@ -119,6 +120,10 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 		return string(v.Data),nil
 	}
 	verify:=func()bool {
+		if transaction!=nil {
+			if transaction.close()!=nil { return false }
+			transaction=nil
+		}
 		rid,e:=newFrameID(); if e!=nil { return false }
 		out,e:=s.privateRound(l,rid,ContextProbe,guard,active.prompt,4096)
 		if e!=nil || out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || strings.TrimSpace(out.Output)!=active.Token { return false }
@@ -135,14 +140,17 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	}
 	imports:="import os,sys,base64,zlib,stat,hashlib,subprocess; "
 	if armored { imports+="import tty,termios,signal; " }
-	v,e:=round("command python3 -c "+bashQuote(imports+"assert hasattr(os,'listxattr'); print('OK',end='')")+" || builtin printf 'ERR:UNSUPPORTED'",false)
+	v,e:=round("command python3 -c "+bashQuote(imports+"assert hasattr(os,'listxattr'); print('OK',end='')")+" || builtin printf 'ERR:UNSUPPORTED'",false,0)
 	if e!=nil { return unknown("write capability probe not verified") }
 	if v=="ERR:UNSUPPORTED" {
 		if !verify() { return unknown("write capability return not verified") }; safe=true; return Response{Error:"UNSUPPORTED: Python 3 write backend unavailable"}
 	}
 	if v!="OK" { return unknown("unexpected write capability response") }
-	useArmored=armored
-	v,e=round(stage,true)
+	if armored {
+		transaction,e=startFilesystemTransaction(l,guard,active.prompt,id,transactionWire,manifest)
+		if e!=nil { return unknown("persistent transaction bootstrap not verified") }
+	}
+	v,e=round(stage,true,'S')
 	if errors.Is(e,errArmoredWriteNotAdmitted) {
 		if !verify() { return unknown("authorization rejection context not verified") }
 		safe=true
@@ -158,14 +166,14 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if len(pins)!=3 { return unknown("stage identity unavailable") }
 	pp,sp:=pins[1],pins[2]
 	reject:=func(reason string)Response {
-		v,e:=round(cleanup(pp,sp),false)
+		v,e:=round(cleanup(pp,sp),false,'D')
 		if e!=nil || v!="OK" || !verify() { return unknown("stage cleanup not verified") }
 		safe=true
 		return Response{Error:reason}
 	}
 	for offset:=0;offset<len(r.Data); {
 		end:=min(offset+chunkSize,len(r.Data))
-		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true)
+		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true,'W')
 		if errors.Is(e,errArmoredWriteNotAdmitted) { return reject("WRITE_AUTHORIZATION_LOST") }
 		if e!=nil { return unknown("stage append not verified") }
 		if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
@@ -176,7 +184,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	authorized:=filesystemGrantActive(h,time.Now()) && !s.stopping && s.admitAuditLocked(h,"filesystem_write_commit")
 	s.mu.Unlock()
 	if !authorized { return reject("WRITE_AUTHORIZATION_LOST") }
-	v,e=round(commit(pp,sp),true)
+	v,e=round(commit(pp,sp),true,'C')
 	if errors.Is(e,errArmoredWriteNotAdmitted) { return reject("WRITE_AUTHORIZATION_LOST") }
 	if e!=nil { return unknown("publication not verified") }
 	if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
