@@ -144,3 +144,8 @@ fixed synthetic bytes and requires --disposable. If RAW_TRANSPORT_UNCERTAIN,
 stop using the context; no further typing or fallback into an uncertain
 PTY. Destroy/recreate the disposable session. Existing fs commands remain
 on the inline backend until the new transport is validated and migrated.
+
+T2A machine stream-probe is a disposable-session diagnostic only. Do not
+send sensitive or production data. No filesystem operation uses this
+backend yet. On uncertain transport, quarantine and destroy the test session;
+never send further input or retry on the uncertain context.
