@@ -1,0 +1,149 @@
+package daemon
+
+import (
+	"encoding/base64"
+	"fmt"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var fsStageIdentity=regexp.MustCompile("^OK:([0-9]+:[0-9]+):([0-9]+:[0-9]+)$")
+
+func (s *Server) handleFilesystemWrite(req Request) (response Response) {
+	if req.WriteFS==nil || req.TimeoutSec<1 || req.TimeoutSec>30 || req.ExpectedInstance=="" || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) || req.ExpectContext=="" { return Response{Error:"INVALID_REQUEST: write requires exact context pins and timeout 1–30 seconds"} }
+	r:=*req.WriteFS
+	if err:=r.validate(); err!=nil { return Response{Error:err.Error()} }
+	id,err:=newFrameID()
+	if err!=nil { return Response{Error:"operation ID unavailable"} }
+	stagePath:=path.Join(path.Dir(string(r.Path)),".shelli-stage-"+id)
+	unknown:=func(reason string)Response { return Response{Error:fmt.Sprintf("OUTCOME_UNKNOWN: %s; operation %s; possible stage %q; inspect destination and stage in original context; do not retry",reason,id,stagePath)} }
+	s.mu.Lock()
+	h:=s.handles[req.Name]
+	if h==nil || h.managed==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || s.stopping { s.mu.Unlock(); return Response{Error:"NOT_READY"} }
+	s.refreshManagedLocked(h,time.Now())
+	m:=h.managed
+	if m.instance!=req.ExpectedInstance || m.generation!=req.ExpectedGeneration || m.token!=req.ExpectContext ||
+		(req.ExpectHost!="" && req.ExpectHost!=managedStatus(h).Hostname) || (req.ExpectUser!="" && req.ExpectUser!=managedStatus(h).User) {
+		s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH"}
+	}
+	if !s.operationPolicy().AllowFilesystemWrites || !filesystemGrantActive(h,time.Now()) {
+		resp:=s.denyPolicyLocked(h,"filesystem_write_grant_required"); s.mu.Unlock(); return resp
+	}
+	if h.agentBusy || h.agentPoisoned || h.privateMode || h.screen!=nil || len(m.stack)==0 || s.filesystemWriter || !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds {
+		s.mu.Unlock(); return Response{Error:"BUSY_OR_POLICY_LIMIT"}
+	}
+	active:=m.stack[len(m.stack)-1]
+	guard:=ShellGuard{Context:active.Token}
+	mode:="replace"; if r.Create { mode="create" }
+	hash:=fsWriteHash(r.Data)
+	prefix:=fmt.Sprintf("%s:%d:%d:",m.instance,m.generation,len(r.Path))
+	// Preflight with worst-case numeric device/inode identities, before any
+	// remote side effect. Paths and code are daemon-built single lines.
+	worst:=strings.Repeat("9",20)+":"+strings.Repeat("9",20)
+	stage:=fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-",mode)...)
+	commit:=func(pp,sp string)string { return fsWriteProducer(fsWriteCommit,fsWriteArgs(r,id,pp,sp,hash,strconv.Itoa(len(r.Data)),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)}
+	appendChunk:=func(pp,sp string,offset int,chunk []byte)string { return fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pp,sp,base64.StdEncoding.EncodeToString(chunk),strconv.Itoa(offset))...)}
+	cleanup:=func(pp,sp string)string { return fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pp,sp)...)}
+	fits:=func(p string)bool { return len(guardedShellFrame(id,machineCommand(id,p),guard))<=3500 }
+	if !fits(stage) || !fits(commit(worst,worst)) || !fits(cleanup(worst,worst)) || !fits(appendChunk(worst,worst,4096,make([]byte,fsWriteChunk))) {
+		s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: write exceeds private frame limit"}
+	}
+	if !s.admitAuditLocked(h,"filesystem_write") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
+	h.agentBusy=true; h.privateMode=true; s.filesystemWriter=true
+	l:=transitionLease{s:s,h:h,p:h.pty,name:h.name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
+	s.mu.Unlock()
+	safe:=false
+	defer func(){
+		if recover()!=nil { safe=false; response=unknown("internal write failure") }
+		s.mu.Lock(); defer s.mu.Unlock()
+		s.filesystemWriter=false; h.agentBusy=false; h.privateFrame=nil
+		if safe && s.handles[h.name]==h && h.state==StateRunning && !h.transportLost && !childEnded(m) && managedPromptReady(h.terminalTail,active.prompt) {
+			h.privateMode=false
+			s.auditLocked(h,"filesystem_write","verified_return")
+		} else {
+			if safe { response=unknown("context changed at release") }
+			h.agentPoisoned=true; m.uncertainReason="filesystem_write_uncertain"
+			s.auditLocked(h,"filesystem_write","uncertain")
+		}
+		s.refreshManagedLocked(h,time.Now())
+	}()
+	if err:=l.waitPrompt(active.prompt); err!=nil { return unknown("prompt unavailable before dispatch") }
+	round:=func(producer string,mutation bool)(string,error){
+		rid,e:=newFrameID(); if e!=nil { return "",e }
+		ll:=l
+		ll.requireWriteGrant=mutation
+		s.mu.Lock()
+		allowed:=l.checkLocked()==nil && !s.stopping && !childEnded(m) && m.instance==req.ExpectedInstance && m.generation==req.ExpectedGeneration && m.token==active.Token && expiredContext(m,time.Now(),true)==""
+		if mutation { allowed=allowed && filesystemGrantActive(h,time.Now()) }
+		s.mu.Unlock()
+		if !allowed { return "",fmt.Errorf("authorization or context no longer valid") }
+		out,e:=s.privateRound(ll,rid,machineCommand(rid,producer),guard,active.prompt,maxMachineFrame)
+		if e!=nil || out.GuardRejected || out.ExitCode!=0 { return "",fmt.Errorf("private write round not verified") }
+		v,e:=decodeMachine(rid,out)
+		if e!=nil { return "",e }
+		return string(v.Data),nil
+	}
+	verify:=func()bool {
+		rid,e:=newFrameID(); if e!=nil { return false }
+		out,e:=s.privateRound(l,rid,ContextProbe,guard,active.prompt,4096)
+		if e!=nil || out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || strings.TrimSpace(out.Output)!=active.Token { return false }
+		s.mu.Lock(); defer s.mu.Unlock()
+		ok:=l.checkLocked()==nil && !s.stopping && !childEnded(m) && m.instance==req.ExpectedInstance && m.generation==req.ExpectedGeneration && m.token==active.Token
+		if ok { touchContexts(m,time.Now()) }
+		return ok
+	}
+	// Only fixed, known pre-publication error codes are accepted. Never
+	// expose remote stdout/stderr as a diagnostic or infer success.
+	known:=func(v string)bool {
+		switch v { case "ERR:PARENT_CHANGED","ERR:STAGE_CHANGED","ERR:TOO_LARGE","ERR:UNSUPPORTED_FILESYSTEM","ERR:CONFLICT","ERR:STAGE_CREATE_FAILED","ERR:STAGE_WRITE_FAILED","ERR:UNSUPPORTED_METADATA": return true }
+		return false
+	}
+	v,e:=round(stage,true)
+	if e!=nil { return unknown("stage creation not verified") }
+	if known(v) {
+		if !verify() { return unknown("stage rejection context not verified") }
+		safe=true
+		return Response{Error:strings.TrimPrefix(v,"ERR:")}
+	}
+	pins:=fsStageIdentity.FindStringSubmatch(v)
+	if len(pins)!=3 { return unknown("stage identity unavailable") }
+	pp,sp:=pins[1],pins[2]
+	reject:=func(reason string)Response {
+		v,e:=round(cleanup(pp,sp),false)
+		if e!=nil || v!="OK" || !verify() { return unknown("stage cleanup not verified") }
+		safe=true
+		return Response{Error:reason}
+	}
+	for offset:=0;offset<len(r.Data); {
+		end:=min(offset+fsWriteChunk,len(r.Data))
+		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true)
+		if e!=nil { return unknown("stage append not verified") }
+		if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
+		if v!="OK" { return unknown("unexpected stage response") }
+		offset=end
+	}
+	s.mu.Lock()
+	authorized:=filesystemGrantActive(h,time.Now()) && !s.stopping && s.admitAuditLocked(h,"filesystem_write_commit")
+	s.mu.Unlock()
+	if !authorized { return reject("WRITE_AUTHORIZATION_LOST") }
+	v,e=round(commit(pp,sp),true)
+	if e!=nil { return unknown("publication not verified") }
+	if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
+	if v!="OK:"+hash || !verify() { return unknown("publication or context return not verified") }
+	safe=true
+	return Response{Success:true,Data:FSWriteResult{OperationID:id,InstanceID:req.ExpectedInstance,ContextGeneration:req.ExpectedGeneration,Size:len(r.Data),SHA256:hash,Created:r.Create}}
+}
+
+func (c *Client) FilesystemWrite(name string,r FSWriteRequest,timeout int,guard ShellGuard,instance string,generation int)(FSWriteResult,error) {
+	if err:=r.validate(); err!=nil { return FSWriteResult{},err }
+	if instance=="" || !validMachinePin(instance,generation) || guard.Context=="" || timeout<1 || timeout>30 { return FSWriteResult{},fmt.Errorf("INVALID_REQUEST: exact context pins and timeout required") }
+	resp,err:=c.send(Request{Action:"filesystem-write",Name:name,WriteFS:&r,TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User})
+	if err!=nil { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: daemon response unavailable; inspect original destination before any retry") }
+	out,err:=decodeTask[FSWriteResult](resp,nil)
+	if err!=nil { return FSWriteResult{},err }
+	if out.InstanceID!=instance || out.ContextGeneration!=generation || out.Size!=len(r.Data) || out.SHA256!=fsWriteHash(r.Data) || out.Created!=r.Create || !taskIDPattern.MatchString(out.OperationID) { return FSWriteResult{},fmt.Errorf("OUTCOME_UNKNOWN: invalid write receipt; inspect destination") }
+	return out,nil
+}
