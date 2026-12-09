@@ -142,12 +142,13 @@ file in the destination directory with mode 0600. Appends verify exact size
 progress; commit checks the complete stage length and SHA-256, syncs the file,
 and uses hard-link publication for create-only (never overwrite) or same-dir
 rename for replacement, then syncs the parent directory. Existing destination
-metadata and content are rechecked immediately before replacement. The MVP
-only replaces regular mode-0600 files owned by the active UID, matching the
-stage GID, with one link and no xattrs. Files above the read backend limit,
-symlinks, hard links, special files, other ownership/modes, ACLs/xattrs and
-SELinux labels are rejected rather than silently discarded. Timestamps and
-inode change on successful replacement. Broader metadata preservation is 7C.
+metadata and content are rechecked immediately before replacement. Replacement
+is limited to a regular file with one link. The published file keeps that
+file's owner, group, and permission bits. Create still uses mode 0600.
+Symlinks, hard links, special files, extended attributes, and ACLs are
+rejected rather than silently discarded. If the owner or group cannot be
+applied, the destination is left unchanged. Timestamps and inode change on
+successful replacement.
 
 The API is not a filesystem security boundary. Use trusted parent directories;
 other same-UID processes or noncooperating writers can race final name checks

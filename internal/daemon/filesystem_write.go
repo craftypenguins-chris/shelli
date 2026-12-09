@@ -73,7 +73,7 @@ def ident(s):
 def signature(s):
  return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
 def private(s):
- return stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode)==0o600 and s.st_uid==os.geteuid() and s.st_nlink==1
+ return stat.S_ISREG(s.st_mode) and s.st_nlink==1
 p=base64.b64decode(sys.argv[1],validate=True)
 parent,leaf=os.path.split(p)
 stage=b".shelli-stage-"+sys.argv[2].encode("ascii")
@@ -160,7 +160,7 @@ try:
 except OSError: fail("CONFLICT")
 o=os.fstat(old)
 if signature(o)!=signature(before): fail("CONFLICT")
-if not private(o) or o.st_gid!=s.st_gid or os.listxattr(old): fail("UNSUPPORTED_METADATA")
+if not private(o) or os.listxattr(old): fail("UNSUPPORTED_METADATA")
 raw=subprocess.check_output([S,"-L","--printf","%f|%s|%u|%g|%d|%i|%y|%z","--","/proc/self/fd/%d"%old],pass_fds=(old,))
 prefix=sys.argv[8].encode("ascii")
 version=hashlib.sha256(prefix+p+raw).hexdigest()
@@ -181,6 +181,10 @@ print("OK:"+want,end="")
 `
 const fsWritePublishReplace = `
 if not samepath(stage,s): fail("STAGE_CHANGED")
+try:
+ os.fchmod(f,stat.S_IMODE(o.st_mode))
+ os.fchown(f,o.st_uid,o.st_gid)
+except OSError: fail("UNSUPPORTED_METADATA")
 try:
  os.replace(stage,leaf,src_dir_fd=d,dst_dir_fd=d)
  os.fsync(d)

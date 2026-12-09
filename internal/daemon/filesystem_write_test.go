@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -115,10 +116,28 @@ func TestFilesystemWriteHelper(t *testing.T) {
 	pp,sp=stage("replace"); appendData(pp,sp)
 	if v:=commit(pp,sp,"replace",version,oldhash); v!="OK:"+fsWriteHash(r.Data) { t.Fatal(v) }
 	if b,err:=os.ReadFile(p); err!=nil || !bytes.Equal(b,r.Data) { t.Fatal("replacement mismatch") }
-	if err:=os.Chmod(p,0644); err!=nil { t.Fatal(err) }
+	if err:=os.Chmod(p,0640); err!=nil { t.Fatal(err) }
+	info,err:=os.Stat(p)
+	if err!=nil { t.Fatal(err) }
+	statAgain:=exec.Command(statCmd,"--printf",fsStatFormat,"--",p)
+	statAgain.Env=append(os.Environ(),"LC_ALL=C")
+	raw,err=statAgain.Output()
+	if err!=nil { t.Fatal(err) }
+	version=fsVersion(raw,FSResult{InstanceID:strings.Repeat("b",32),ContextGeneration:1,Path:r.Path})
+	oldhash=fsWriteHash(r.Data)
+	kept:=[]byte("kept")
+	r.Data=kept
 	pp,sp=stage("replace"); appendData(pp,sp)
-	if v:=commit(pp,sp,"replace",version,oldhash); v!="ERR:UNSUPPORTED_METADATA" { t.Fatal(v) }
+	if v:=commit(pp,sp,"replace",version,strings.Repeat("0",64)); v!="ERR:CONFLICT" { t.Fatal(v) }
 	if v:=run(fsWriteCleanup,pp,sp); v!="OK" { t.Fatal(v) }
+	if b,err=os.ReadFile(p); err!=nil || !bytes.Equal(b,[]byte("replacement\x00\xff")) { t.Fatal("stale write changed destination") }
+	st,err:=os.Stat(p)
+	if err!=nil || st.Mode().Perm()!=0640 || st.Sys().(*syscall.Stat_t).Uid!=info.Sys().(*syscall.Stat_t).Uid || st.Sys().(*syscall.Stat_t).Gid!=info.Sys().(*syscall.Stat_t).Gid { t.Fatal("stale write changed metadata") }
+	pp,sp=stage("replace"); appendData(pp,sp)
+	if v:=commit(pp,sp,"replace",version,oldhash); !strings.HasPrefix(v,"OK:") { t.Fatal(v) }
+	st,err=os.Stat(p)
+	if err!=nil || st.Mode().Perm()!=0640 || st.Sys().(*syscall.Stat_t).Uid!=info.Sys().(*syscall.Stat_t).Uid || st.Sys().(*syscall.Stat_t).Gid!=info.Sys().(*syscall.Stat_t).Gid { t.Fatal("replacement dropped owner or mode") }
+	if b,err=os.ReadFile(p); err!=nil || !bytes.Equal(b,kept) { t.Fatal("replacement content mismatch") }
 	entries,err:=os.ReadDir(dir)
 	if err!=nil || len(entries)!=1 { t.Fatal("unexpected leftover staging files") }
 }
