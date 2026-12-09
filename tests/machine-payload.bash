@@ -48,11 +48,32 @@ assert r["sha256"]==hashlib.sha256((bytes(range(256))*256)[:n]).hexdigest()
 assert not r["data_base64"]
 ' "$size" || fail "raw PTY receipt invalid"
   done
+  fixture=$(mktemp "${TMPDIR:-/tmp}/shelli-stream-probe.XXXXXXXX")
+  python3 - "$fixture" <<'PY'
+import sys
+d=bytearray(bytes(range(256))*1024)
+d[:8]=b"\x1e"*8
+d[8:16]=b"\r\n\x10\x11\x00\xff\x1b\x7f"
+with open(sys.argv[1],"wb") as f:
+    f.write(d)
+PY
+  result=$("$bin" machine stream-probe "$session" --disposable --from "$fixture" --json --expect-context "$original") || { rm -f -- "$fixture"; fail "armored stream probe failed"; }
+  printf '%s' "$result" | python3 -c '
+import sys,json,hashlib
+r=json.load(sys.stdin)
+with open(sys.argv[1],"rb") as f: d=f.read()
+assert r["size"]==len(d)==262144 and r["backend"]=="armored-pty-v2" and r["terminal_restored"]
+assert r["sha256"]==hashlib.sha256(d).hexdigest()
+assert not r["data_base64"]
+' "$fixture" || { rm -f -- "$fixture"; fail "armored stream receipt invalid"; }
+  expect_fail "$bin" machine stream-probe "$session" --from "$fixture"
+  expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --expect-context wrong
+  rm -f -- "$fixture"
   after=$("$bin" read "$session" --all --json)
   [[ $before == "$after" ]] || fail "private machine traffic changed terminal history"
   expect_fail "$bin" machine probe "$session" --size 65537
   expect_fail "$bin" machine probe "$session" --expect-context wrong
   [[ $("$bin" context "$session") == "$original" ]] || fail "machine operation changed context"
   [[ $("$bin" exec "$session" --shell 'printf healthy') == healthy ]] || fail "normal execution after machine probe failed"
-  echo "PASS: private binary payload, raw PTY round trips, terminal restoration and unchanged local history ($session)"
+  echo "PASS: private binary payload, raw PTY and armored stream round trips, terminal restoration and unchanged local history ($session)"
 }
