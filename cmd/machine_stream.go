@@ -10,8 +10,8 @@ import (
 )
 
 func init() {
-	var source,host,user,token,instance string
-	var timeout,generation int
+	var source,host,user,token,instance,operation string
+	var timeout,generation,cancelAfter int
 	var disposable,asJSON bool
 	c:=&cobra.Command{Use:"stream-probe SESSION",Args:cobra.ExactArgs(1),Short:"Verify a bounded armored multi-packet transfer in a disposable session",
 		RunE:func(cmd *cobra.Command,args []string)error{
@@ -32,10 +32,13 @@ func init() {
 			data,err:=io.ReadAll(io.LimitReader(f,daemon.MaxStreamProbe+1))
 			if err!=nil { return err }
 			if len(data)>daemon.MaxStreamProbe { return fmt.Errorf("source exceeds 256 KiB") }
-			r,err:=daemon.NewClient().StreamProbe(args[0],data,timeout,daemon.ShellGuard{Host:host,User:user,Context:token},instance,generation)
+			var boundary *int
+			if cmd.Flags().Changed("cancel-after") { boundary=&cancelAfter }
+			r,err:=daemon.NewClient().StreamProbeWithOptions(args[0],data,timeout,daemon.ShellGuard{Host:host,User:user,Context:token},instance,generation,operation,boundary)
 			if err!=nil { return err }
 			r.Data=nil
 			if asJSON { return printTaskJSON(r) }
+			if r.Cancelled { fmt.Printf("Verified cancellation after %d bytes; terminal restored\n",r.Size); return nil }
 			fmt.Printf("Verified armored stream: %d bytes, SHA-256 %s; terminal restored (generation %d)\n",r.Size,r.SHA256,r.ContextGeneration)
 			return nil
 		}}
@@ -47,6 +50,8 @@ func init() {
 	c.Flags().StringVar(&token,"expect-context","","Require exact context token")
 	c.Flags().StringVar(&instance,"expect-instance","","Pin instance with --expect-generation")
 	c.Flags().IntVar(&generation,"expect-generation",0,"Pin generation with --expect-instance")
+	c.Flags().StringVar(&operation,"operation","echo","Fixed operation: echo or hash")
+	c.Flags().IntVar(&cancelAfter,"cancel-after",0,"Cancel at this acknowledged packet boundary (diagnostic)")
 	c.Flags().BoolVar(&asJSON,"json",false,"Return receipt metadata")
 	machineCmd.AddCommand(c)
 }
