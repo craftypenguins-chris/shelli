@@ -51,7 +51,8 @@ try:
  p=subprocess.Popen([b"bash",b"--noprofile",b"--norc",b"-c",b"set -o pipefail; "+src],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,start_new_session=True)
  result=p.stdout.read(65537)
  if len(result)>65536:
-  os.killpg(p.pid,signal.SIGKILL)
+  try: os.killpg(p.pid,signal.SIGKILL)
+  except ProcessLookupError: pass
   p.wait()
   p=None
   result=b"ERR\0TOO_LARGE\0"
@@ -67,7 +68,7 @@ try:
 finally:
  signal.alarm(0)
  try:
-  if p is not None:
+  if p is not None and p.returncode is None:
    try: os.killpg(p.pid,signal.SIGKILL)
    except ProcessLookupError: pass
    p.wait()
