@@ -32,6 +32,7 @@ p=pathlib.Path(sys.argv[1])
 (p/"first").write_bytes(bytes(range(256))*16)
 (p/"second").write_bytes(b"\x00\xff\r\nPRIVATE-WRITE\x1b\x1e\x1f"*9)
 (p/"empty").write_bytes(b"")
+(p/"bulk").write_bytes(bytes(range(256))*512+b"tail\x00\xff")
 PYTHON
   "$bin" machine probe "$session" --size 0 >/dev/null
   mapfile -t pins < <("$bin" context "$session" --json | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["instance_id"]); print(r["generation"]); print(r["token"])')
@@ -54,6 +55,12 @@ PYTHON
   expect_write_error CONFLICT "$bin" fs write "$session" --backend "$backend" "$remote_dir/file" --from "$local_dir/first" "${pin_args[@]}" --expect-version "$version" --expect-sha256 "$hash"
   "$bin" fs write "$session" --backend "$backend" "$remote_dir/empty" --create --from "$local_dir/empty" "${pin_args[@]}"
   "$bin" fs ls "$session" "$remote_dir" --json "${pin_args[@]}" | python3 -c 'import json,sys,base64; r=json.load(sys.stdin); assert {base64.b64decode(e["name_base64"]) for e in r["entries"]}=={b"file",b"empty"}'
+  if [[ $backend == armored-pty-v2 ]]; then
+    receipt=$("$bin" fs write "$session" --backend "$backend" "$remote_dir/bulk" --create --from "$local_dir/bulk" "${pin_args[@]}" --json)
+    printf '%s' "$receipt" | python3 -c 'import sys,json,hashlib; r=json.load(sys.stdin); b=open(sys.argv[1],"rb").read(); assert r["created"] and r["size"]==len(b) and r["sha256"]==hashlib.sha256(b).hexdigest()' "$local_dir/bulk"
+    "$bin" fs download "$session" "$remote_dir/bulk" "$local_dir/download" --backend armored-pty-v2 "${pin_args[@]}" >/dev/null
+    cmp "$local_dir/download" "$local_dir/bulk"
+  fi
   "$bin" fs revoke-write "$session" "${pin_args[@]}"
   expect_write_error "operation policy denied: filesystem_write_grant_required" "$bin" fs write "$session" --backend "$backend" "$remote_dir/denied" --create --from "$local_dir/first" "${pin_args[@]}"
   after=$("$bin" read "$session" --all --json)
