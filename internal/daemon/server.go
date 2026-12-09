@@ -76,6 +76,7 @@ type sessionHandle struct {
 }
 
 type Server struct {
+	filesystemWriter bool
 	configuration *DaemonConfiguration
 	build *BuildIdentity
 	startedAt time.Time
@@ -332,6 +333,7 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	WriteFS *FSWriteRequest `json:"write_fs,omitempty"`
 	Upload []byte `json:"upload_base64,omitempty"`
 	ExpectedGeneration int `json:"expected_generation,omitempty"`
 	FS *FSRequest `json:"fs,omitempty"`
@@ -430,6 +432,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleUploadProbe(req)
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
+	case "filesystem-write":
+		resp = s.handleFilesystemWrite(req)
 	case "filesystem-grant-write", "filesystem-revoke-write":
 		resp = s.handleFilesystemGrant(req)
 	case "task-cancel", "task-input":
