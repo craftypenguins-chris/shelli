@@ -11,6 +11,14 @@ import (
 	"testing"
 )
 
+func TestEmptyArmoredManifestKeepsHashList(t *testing.T) {
+	id:=strings.Repeat("a",32)
+	r:=FSWriteRequest{Path:[]byte("/tmp/empty"),Create:true,Size:0,ContentSHA256:fsWriteHash(nil),ChunkSHA256:[]string{}}
+	manifest,err:=filesystemWriteManifest(r,id,"p","create",r.ContentSHA256)
+	if err!=nil { t.Fatal(err) }
+	if !bytes.Contains(manifest,[]byte(`"H":[]`)) { t.Fatalf("empty hash list was omitted: %s",manifest) }
+}
+
 func TestFilesystemTransactionBootstrap(t *testing.T) {
 	id:=strings.Repeat("a",32)
 	guard:=ShellGuard{Context:"cp-craftytools-dev.core.craftypenguins.ca|cp-chris|5015|12345678|12345678-1234-1234-1234-123456789012|pid:[4026531836]|mnt:[4026531832]"}

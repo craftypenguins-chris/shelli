@@ -244,7 +244,7 @@ func (c *Client) streamFilesystemWrite(name string,r FSWriteRequest,timeout int,
 	body.Data=nil
 	body.Size=len(r.Data)
 	body.ContentSHA256=fsWriteHash(r.Data)
-	body.ChunkSHA256=nil
+	body.ChunkSHA256=[]string{}
 	maxChunk:=0
 	for off:=0; off<len(r.Data); off+=fsArmoredWriteChunk {
 		end:=min(off+fsArmoredWriteChunk,len(r.Data))

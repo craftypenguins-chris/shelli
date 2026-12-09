@@ -22,4 +22,4 @@ A write keeps the file's ownership and permissions. If the file changed after it
 
 ## Comments
 
-Replacement now copies the existing file's owner, group, and permission bits onto the published file before the directory entry is swapped. A stale version or checksum still returns CONFLICT and leaves the destination bytes and metadata unchanged. The helper test uses a disposable directory and a mode 0640 file. Daemon package tests passed. Create is still mode 0600. Hard links and extended attributes are still refused.
+Replacement now copies the existing file's owner, group, and permission bits onto the published file before the directory entry is swapped. A stale version or checksum still returns CONFLICT and leaves the destination bytes and metadata unchanged. The helper test uses a disposable directory and a mode 0640 file. Daemon package tests passed. Create is still mode 0600. An empty armored file publishes, and its chunk list is an empty list rather than omitted. Hard links and extended attributes are still refused.

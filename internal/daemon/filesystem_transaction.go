@@ -24,7 +24,7 @@ func filesystemWriteManifest(r FSWriteRequest,id,prefix,mode,digest string)([]by
 		"D":fsWriteArgv(fsWriteCleanup,fsWriteArgs(r,id,"-","-")...),
 	}
 	size:=len(r.Data)
-	var hashes []string
+	hashes:=[]string{}
 	if len(r.Data)>0 || r.ContentSHA256=="" {
 		for off:=0;off<size;off+=fsArmoredWriteChunk {
 			end:=min(off+fsArmoredWriteChunk,size)
@@ -32,7 +32,7 @@ func filesystemWriteManifest(r FSWriteRequest,id,prefix,mode,digest string)([]by
 		}
 	} else {
 		size=r.Size
-		hashes=r.ChunkSHA256
+		if r.ChunkSHA256!=nil { hashes=r.ChunkSHA256 }
 	}
 	plan["H"]=hashes
 	plan["C"]=fsWriteArgv(fsWriteArmoredCommitSource(r.Create),fsWriteArgs(r,id,"-","-",digest,strconv.Itoa(size),mode,prefix,r.ExpectedVersion,r.ExpectedSHA256)...)
