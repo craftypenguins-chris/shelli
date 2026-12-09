@@ -3,7 +3,10 @@ package daemon
 import (
 	"bytes"
 	"crypto/sha256"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"time"
 	"runtime"
 	"strings"
 	"testing"
@@ -189,4 +192,91 @@ finally:
 `
 	cmd:=exec.Command("python3","-I","-S","-c",driver,gate)
 	if out,err:=cmd.CombinedOutput(); err!=nil { t.Fatalf("failure gate fixture: %v %s",err,out) }
+}
+
+
+func TestStreamLiveCloseBoundary(t *testing.T) {
+	id:=strings.Repeat("c",32)
+	data:=make([]byte,streamChunk+1)
+	c:=newStreamCapture(id,data)
+	c.feed([]byte("\x1e"+id+":B\x1f"))
+	c.feed(streamPacket(id,'R',0,nil))
+	d:=sha256.Sum256(data[:streamChunk])
+	p:=streamPacket(id,'D',1,data[:streamChunk])
+	c.feed(p[:len(p)-1])
+	if c.replaceStreamClose(1,d[:])==nil { t.Fatal("cancel accepted during partial response") }
+	c.feed(p[len(p)-1:])
+	if err:=c.replaceStreamClose(2,d[:]); err!=nil { t.Fatal(err) }
+	c.feed(streamPacket(id,'K',2,d[:]))
+	c.feed([]byte("\x1e"+id+":E:0\x1f"))
+	if c.err!=nil || !c.finish.done || c.count!=c.finalCount() || len(c.echo)!=streamChunk { t.Fatal("cancelled prefix not verified") }
+}
+
+func TestManagedStreamLiveCancel(t *testing.T) {
+	host,user:=managedIdentity(t)
+	c,cleanup:=setupTestServer(t)
+	defer cleanup()
+	name:="stream-live-cancel"
+	st:=createManaged(t,c,name,host,user,"")
+	waitManagedPrompt(t,c,name,st)
+	st,err:=c.BindContext(name,5)
+	if err!=nil { t.Fatal(err) }
+	guard:=ShellGuard{Context:st.Token}
+	data:=rawFixture(MaxStreamProbe)
+	type outcome struct { result RawProbeResult; err error }
+	done:=make(chan outcome,1)
+	go func(){
+		r,e:=c.StreamProbeWithOptions(name,data,20,guard,st.InstanceID,st.Generation,streamHashMode,nil)
+		done<-outcome{r,e}
+	}()
+	var status StreamStatus
+	deadline:=time.Now().Add(5*time.Second)
+	for time.Now().Before(deadline) {
+		status,err=c.StreamStatus(name,"")
+		if err==nil && (status.State=="starting" || status.State=="transferring") { break }
+		time.Sleep(5*time.Millisecond)
+	}
+	if err!=nil || status.OperationID=="" { t.Fatalf("active stream not found: %v",err) }
+	if _,err=c.CancelStream(name,status.OperationID,st.InstanceID,st.Generation+1); err==nil { t.Fatal("stale cancel accepted") }
+	if _,err=c.CancelStream(name,status.OperationID,st.InstanceID,st.Generation); err!=nil { t.Fatalf("live cancellation admission: %v",err) }
+	select {
+	case o:=<-done:
+		if o.err!=nil || !o.result.LiveCancelled || !o.result.Cancelled || !o.result.TerminalRestored || o.result.Size>len(data) { t.Fatalf("live cancellation receipt: %+v %v",o.result.MachineResult,o.err) }
+		final,e:=c.StreamStatus(name,status.OperationID)
+		if e!=nil || final.State!="cancelled" || !final.CancelRequested || !final.TerminalRestored || final.FinishedAt==nil || final.AcknowledgedBytes!=o.result.Size || final.LauncherStopRequested { t.Fatalf("final status %+v: %v",final,e) }
+	case <-time.After(25*time.Second): t.Fatal("stream did not finish")
+	}
+	if _,err=c.CancelStream(name,status.OperationID,st.InstanceID,st.Generation); err==nil { t.Fatal("finished cancel accepted") }
+	if _,err=c.StreamProbe(name,nil,10,guard,st.InstanceID,st.Generation); err!=nil { t.Fatal(err) }
+	if _,err=c.StreamStatus(name,status.OperationID); err==nil { t.Fatal("replaced operation still visible") }
+	if _,err=c.CancelStream(name,status.OperationID,st.InstanceID,st.Generation); err==nil { t.Fatal("replaced operation cancelled") }
+	out,err:=c.ShellExec(name,"printf healthy",5)
+	if err!=nil || out.Output!="healthy" { t.Fatalf("shell after live cancel: %v",err) }
+}
+
+func TestManagedStreamFailureStopsLauncher(t *testing.T) {
+	if runtime.GOOS!="linux" { t.Skip("Linux PTY fixture") }
+	host,user:=managedIdentity(t)
+	c,cleanup:=setupTestServer(t)
+	defer cleanup()
+	name:="stream-fail-stop"
+	st:=createManaged(t,c,name,host,user,"")
+	waitManagedPrompt(t,c,name,st)
+	st,err:=c.BindContext(name,5)
+	if err!=nil { t.Fatal(err) }
+	realPython,err:=exec.LookPath("python3")
+	if err!=nil { t.Fatal(err) }
+	dir:=t.TempDir()
+	// Capability checks still run real Python. The disposable foreground
+	// worker fails before READY; no production fault injection RPC.
+	script:="#!/bin/bash\nfor a in \"$@\"; do [[ $a == -u ]] && exit 7; done\nexec "+bashQuote(realPython)+" \"$@\"\n"
+	if err=os.WriteFile(filepath.Join(dir,"python3"),[]byte(script),0700); err!=nil { t.Fatal(err) }
+	if _,err=c.ShellExec(name,"export PATH="+bashQuote(dir)+":\"$PATH\"",5); err!=nil { t.Fatal(err) }
+	guard:=ShellGuard{Context:st.Token}
+	if _,err=c.StreamProbe(name,[]byte("fixture"),10,guard,st.InstanceID,st.Generation); err==nil || !strings.Contains(err.Error(),"RAW_TRANSPORT_UNCERTAIN") { t.Fatalf("worker failure: %v",err) }
+	status,err:=c.StreamStatus(name,"")
+	if err!=nil || status.State!="uncertain" || !status.LauncherStopRequested || status.TerminalRestored || status.FinishedAt==nil { t.Fatalf("failure status %+v: %v",status,err) }
+	m,err:=c.ManagedContext(name)
+	if err!=nil || m.State!="stopped" { t.Fatalf("local launcher not stopped: %+v %v",m,err) }
+	if _,err=c.StreamProbe(name,nil,5,guard,st.InstanceID,st.Generation); err==nil { t.Fatal("stopped session reused") }
 }
