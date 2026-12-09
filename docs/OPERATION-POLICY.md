@@ -110,3 +110,7 @@ default policy. Full Phase 5F regression pending.
 Phase 7A adds allow_filesystem_writes (default false). This permits
 explicit context-pinned write grants, not actual file writes. See
 [write admission](FILESYSTEM-WRITES.md) for grant expiry and limits.
+
+Phase 7B uses the write grant for actual staged mutation. One write transaction
+per daemon; no automatic retry; authorization is checked at each dispatch and
+commit admission is audited separately. See [Filesystem writes](FILESYSTEM-WRITES.md).
