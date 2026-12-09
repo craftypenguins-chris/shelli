@@ -42,9 +42,22 @@ func machineHelperCommand(source,id string,size,timeout int,extra ...string) str
 // required because uncatchable helper failure can leave a raw terminal.
 func (s *Server) handleRawProbe(req Request) (response Response) {
 	stream:=req.Action=="machine-stream-probe"
-	if !req.Force || req.FS!=nil || req.WriteFS!=nil || req.TimeoutSec<1 || req.TimeoutSec>30 || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) ||
-		(!stream && (len(req.Upload)!=0 || req.PayloadSize<0 || req.PayloadSize>MaxRawProbe)) ||
-		(stream && (len(req.Upload)>MaxStreamProbe || req.PayloadSize!=0)) {
+	filesystem:=req.Action=="filesystem-stream-readonly"
+	var producer string
+	if filesystem {
+		if req.FS==nil || req.FS.Backend!=FSBackendArmored || req.WriteFS!=nil || len(req.Upload)!=0 || req.PayloadSize!=0 || req.Command!="" || req.Mode!="" || req.StreamCancelAfter!=nil {
+			return Response{Error:"INVALID_REQUEST: armored read-only filesystem request required"}
+		}
+		var err error
+		producer,err=fsProducer(*req.FS)
+		if err!=nil { return Response{Error:err.Error()} }
+		if len(producer)==0 || len(producer)>16384 { return Response{Error:"INVALID_REQUEST: filesystem producer exceeds armored request limit"} }
+		req.ExpectedInstance,req.ExpectedGeneration=req.FS.ExpectedInstance,req.FS.ExpectedGeneration
+	}
+	if req.TimeoutSec<1 || req.TimeoutSec>30 || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) ||
+		(!filesystem && (!req.Force || req.FS!=nil || req.WriteFS!=nil ||
+			(!stream && (len(req.Upload)!=0 || req.PayloadSize<0 || req.PayloadSize>MaxRawProbe)) ||
+			(stream && (len(req.Upload)>MaxStreamProbe || req.PayloadSize!=0)))) {
 		return Response{Error:"INVALID_REQUEST: raw probe requires disposable-session acknowledgement, size 0–65536, timeout 1–30 and paired context pins"}
 	}
 	id,err:=newFrameID()
@@ -58,7 +71,11 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		if err:=plan.validate(len(data)); err!=nil { return Response{Error:err.Error()} }
 	} else if req.StreamCancelAfter!=nil || req.Mode!="" { return Response{Error:"INVALID_REQUEST: stream options on raw probe"} }
 	backend,event,source:="armored-pty-v2","stream_probe",streamProbeHelper
-	if !stream {
+	if filesystem {
+		backend,event,source=FSBackendArmored,"filesystem_stream_read",filesystemStreamHelper
+		data=[]byte(producer)
+		probePacket=streamPacket(id,'P',1,data)
+	} else if !stream {
 		backend,event,source="raw-pty-v1","raw_probe",rawProbeHelper
 		data=rawFixture(req.PayloadSize)
 		probePacket,closePacket,err=rawProbePackets(id,req.PayloadSize)
@@ -85,6 +102,10 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	guard:=ShellGuard{Context:active.Token}
 	worker:=machineHelperCommand(source,id,len(data),req.TimeoutSec)
 	if stream { worker=streamFailureGate(machineHelperCommand(source,id,len(data),req.TimeoutSec,plan.mode),id) }
+	if filesystem {
+		d:=sha256.Sum256(data)
+		worker=streamFailureGate(machineHelperCommand(source,id,len(data),req.TimeoutSec,hex.EncodeToString(d[:])),id)
+	}
 	wire:=guardedShellFrame(id,worker,guard)
 	if len(wire)>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: raw bootstrap exceeds physical command limit"} }
 	count:=0
@@ -125,12 +146,12 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 			h.agentPoisoned=true
 			m.uncertainReason="raw_transport_uncertain"
 			s.auditLocked(h,event,"uncertain")
-			if record!=nil {
-				record.status.State="uncertain"
-				// Stream probes require a disposable session. Close the owned
-				// launcher, not a remote PID, and never type into the gate.
+			if record!=nil { record.status.State="uncertain" }
+			if record!=nil || filesystem {
+				// Explicit armored backend is fail-stop. Close only the
+				// owned launcher; never send recovery input or remote signals.
 				if s.handles[h.name]==h && h.state==StateRunning {
-					record.status.LauncherStopRequested=true
+					if record!=nil { record.status.LauncherStopRequested=true }
 					if err:=s.stopSessionLocked(h,"stream_transport_uncertain"); err!=nil {
 						s.auditLocked(h,event,"local_stop_metadata_failed")
 					}
@@ -173,6 +194,7 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	if len(before.Data)==0 || len(before.Data)>1024 { return uncertain("invalid terminal settings") }
 	cap:=newRawProbeCapture(id,len(data))
 	if stream { cap=newPlannedStreamCapture(id,data,plan) }
+	if filesystem { cap=newFilesystemStreamCapture(id) }
 	s.mu.Lock()
 	if l.checkLocked()!=nil || s.stopping || childEnded(m) || expiredContext(m,time.Now(),true)!="" || !managedPromptReady(h.terminalTail,active.prompt) {
 		s.mu.Unlock(); return uncertain("raw bootstrap context lost")
@@ -210,7 +232,15 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	}
 	if e=wait(1,false); e!=nil { return uncertain("READY: "+e.Error()) }
 	phase:=1
-	if stream {
+	if filesystem {
+		if e=send(probePacket,phase); e!=nil { return uncertain("filesystem request: "+e.Error()) }
+		phase++
+		if e=wait(phase,false); e!=nil { return uncertain("filesystem response: "+e.Error()) }
+		s.mu.Lock()
+		d:=sha256.Sum256(cap.echo)
+		s.mu.Unlock()
+		closePacket=streamPacket(id,'Q',phase,d[:])
+	} else if stream {
 		limit:=plan.accepted(data)
 		offset:=0
 		for _,chunk:=range streamChunks(limit) {
@@ -260,7 +290,7 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	s.mu.Unlock()
 	wantEcho:=accepted
 	if stream && plan.mode==streamHashMode { wantEcho=nil }
-	if out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || out.Output!="" || !bytes.Equal(echo,wantEcho) { return uncertain("invalid final receipt") }
+	if out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || out.Output!="" || (!filesystem && !bytes.Equal(echo,wantEcho)) { return uncertain("invalid final receipt") }
 	after,e:=settings("command stty -g")
 	if e!=nil || !bytes.Equal(before.Data,after.Data) || !verifyContext() { return uncertain("terminal restoration or shell identity not verified") }
 	s.mu.Lock()
@@ -268,6 +298,12 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	s.mu.Unlock()
 	d:=sha256.Sum256(accepted)
 	safe=true
+	if filesystem {
+		d:=sha256.Sum256(echo)
+		result:=MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(echo),SHA256:hex.EncodeToString(d[:]),Data:echo}
+		if _,err:=decodeFS(*req.FS,result); err!=nil { return Response{Error:err.Error()} }
+		return Response{Success:true,Data:result}
+	}
 	op:=""; cancelled:=false
 	if stream { op=plan.mode; cancelled=plan.cancelAfter>=0 || liveCancelled }
 	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(accepted),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend,Operation:op,Cancelled:cancelled,LiveCancelled:liveCancelled}}
