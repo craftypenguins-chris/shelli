@@ -57,6 +57,16 @@ func newPlannedStreamCapture(id string,data []byte,plan streamPlan) *rawProbeCap
 	return r
 }
 
+// Change only the unconsumed suffix of the expected response plan at
+// a fully acknowledged packet boundary. Called with Server.mu held.
+func (r *rawProbeCapture) replaceStreamClose(seq int,digest []byte) error {
+	if !r.stream || r.err!=nil || r.count!=seq || seq<1 || seq>=len(r.expected) || r.matched!=0 || len(r.pending)!=0 || len(digest)!=sha256.Size || r.finish.done {
+		return fmt.Errorf("invalid stream cancellation boundary")
+	}
+	r.expected=append(r.expected[:seq],streamExpected{'K',seq,digest,streamPacket(r.id,'K',seq,digest)})
+	return nil
+}
+
 func (r *rawProbeCapture) finalCount() int {
 	if r.stream { return len(r.expected) }
 	return 3
