@@ -102,3 +102,15 @@ created using existing guarded exec and cleaned only in their original
 verified context. Full regression validation pending. Standalone OpenSSH
 transport and hostile directory race tests are not covered by the current
 integration fixture. No remote write API is implemented.
+
+### Ubuntu Rust coreutils compatibility
+
+Ubuntu 25.10 and later can use Rust coreutils by default. Its dd may
+reject non-UTF-8 filename arguments even when ordinary ASCII reads work.
+The inline filesystem backend prefers /usr/bin/gnudd and /usr/bin/gnustat
+when installed (provided by Ubuntu's gnu-coreutils package), otherwise
+uses the normal command names. Capabilities, read and checksum require
+a GNU dd version and retain nofollow/nonblock flags; a missing compatible
+provider fails UNSUPPORTED. No PATH change, package install, provider
+switch or unsafe shell-redirection fallback is performed. The byte-name
+regression remains mandatory. The selected backend is still inline-gnu.
