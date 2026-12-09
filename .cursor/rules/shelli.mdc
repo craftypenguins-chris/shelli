@@ -117,3 +117,10 @@ around a policy denial with raw shell code, a different launcher or a
 new daemon. API policy is not OS authorization. Inspect configured ceilings
 and use explicitly allowed deadlines; do not bypass strict audit failures.
 Cleanup APIs remain available subject to existing ownership checks.
+
+Prefer fs stat/ls/read/checksum/download for bounded read-only remote files.
+Use explicit instance/generation and metadata version pins for related reads;
+read JSON base64 fields instead of printing raw binary. Never assume a file
+version is a snapshot or that shell path checks enforce containment. No remote
+filesystem write API is available. Use explicit authorized guarded execution
+only when required and permitted; do not bypass operation policy.
