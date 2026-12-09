@@ -465,3 +465,5 @@ T3A validated at 1ec42bb (2026-12-09, 17/17, 163.8s). T3B explicit armored stage
 T3B validated at 42e2d9f (2026-12-09, 17/17, 183.9s). T4A persistent armored staged-write transaction implemented: independently digest-pinned manifest, one foreground helper, separate grant-gated mutation triggers, aggregate receipt digest and terminal/context restoration. Validation pending. T4B larger transfers and benchmarks follow; 7C/7D metadata/patch gates remain pending.
 
 T4A validated at 6340cb7 (2026-12-09, 17/17, 184.0s). T4B1 raises armored writes to 1 MiB using 32 KiB digest-pinned packets, retains inline 4 KiB cap and existing metadata/authorization/commit guarantees. Validation pending; persistent downloads and larger streaming local API remain separate gates.
+
+T4B1 validated at e57b837 (2026-12-09, 17/17, 199.9s). T4B2 persistent armored download implemented: initial pinned stat, one exclusive helper for ranges and checksum, verified local no-replace publication. 1 MiB cap retained; local result buffered. Validation pending; larger streaming local API and throughput benchmarks follow.
