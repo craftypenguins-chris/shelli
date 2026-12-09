@@ -82,3 +82,21 @@ outbound round trips across local, Teleport, sudo and Docker; unit
 tests cover chunk boundaries, pin validation, default deny and grant
 invalidation. Lifecycle integration tests exercise configured grants,
 revocation, no renewal, transition invalidation and expiration.
+
+### Phase 7A transport correction
+
+Initial full regression at d43ea27 passed 16/17 suites; the privileged
+sudo upload probe failed with uncertain completion. Authentication,
+cooperative task control, local/remote upload probes and Go/race tests
+passed. The old private command writer used a single nonblocking write,
+which could fail on PTY backpressure or a short write. The new writer
+uses bounded 512-byte attempts under the same exclusive lease, advances
+only by the kernel-accepted count, and permits the PTY reader to drain
+between attempts. Zero-progress retries are bounded by the original
+operation deadline. No full command or accepted prefix is replayed.
+Fatal write errors, lost context and timeouts still quarantine the
+session; private capture stays latched. Task-control writes retain their
+existing one-shot behavior. Round number and fixed transport/lease
+errors are returned on uncertain completion without dumping the frame.
+Short-write/backpressure unit tests added. Actual sudo failure cause
+not independently established; full regression must validate correction.
