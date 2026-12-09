@@ -424,4 +424,8 @@ restore or reader-pinning API. Archive retention and disk limits remain Phase 5E
 Phase 6 / M1 initial read-only filesystem implementation: see
 [REMOTE-FILESYSTEM.md](REMOTE-FILESYSTEM.md). Capabilities, stat, ls, read,
 checksum and locally staged verified downloads implemented over the private
-machine channel. Full regression pending. No remote filesystem writes yet.
+machine channel. Validated at 4c2d954 on 2026-12-09 (17 suites, 113.6s), including Ubuntu GNU provider compatibility. No remote filesystem writes yet.
+
+Phase 7A: [private outbound protocol and write grants](FILESYSTEM-WRITES.md).
+Implemented, full regression pending. Phase 7B will implement staged
+create and replacement; subsequent work will cover metadata and patching.
