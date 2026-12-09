@@ -485,6 +485,8 @@ func (s *Server) handleDaemonStatus() Response {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := DaemonStatus{Running: true, PID: os.Getpid(), Protocol: ProtocolVersion, Stopping: s.stopping, AuditFailed:s.auditFailed, Configuration:s.configuration, Build:s.build}
+	status.AuditRotations=s.auditRotations
+	status.AuditRequired=s.configuration!=nil && s.configuration.Settings.AuditRequired
 	if !s.startedAt.IsZero() { at:=s.startedAt; status.StartedAt=&at; status.UptimeSeconds=int64(time.Since(at).Seconds()) }
 	for _,t:=range s.tasks { if taskActive(t.status.State) { status.ActiveTasks++ } }
 	for _, h := range s.handles {
