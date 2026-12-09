@@ -122,3 +122,7 @@ and ephemeral write grants. No actual remote mutation API yet.
 Phase 7B adds an explicitly authorized, separate bounded write API. See
 [Filesystem writes](FILESYSTEM-WRITES.md#phase-7b--staged-write-mvp-validation-pending).
 Read-only API behavior and limits are unchanged. Phase 7B validation pending.
+
+## T3A experimental armored read-only backend
+
+Use `shelli fs read SESSION PATH --backend armored-pty-v2 --json` (also capabilities, stat, ls, checksum and download). Without the flag, inline-gnu remains the default. The explicit backend uses the same validated GNU producers and metadata versions, delivered in a digest-pinned armored request. No client code is accepted. No automatic fallback; transport uncertainty stops the local launcher and quarantines the session. Read limits and path-race limitations are unchanged, and writes remain inline with explicit grants. See RAW-MACHINE-TRANSPORT.md. Validation pending.
