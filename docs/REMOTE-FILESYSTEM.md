@@ -114,3 +114,7 @@ a GNU dd version and retain nofollow/nonblock flags; a missing compatible
 provider fails UNSUPPORTED. No PATH change, package install, provider
 switch or unsafe shell-redirection fallback is performed. The byte-name
 regression remains mandatory. The selected backend is still inline-gnu.
+
+Phase 6 full regression passed at 4c2d954 on 2026-12-09 (17 suites, 113.6s).
+See [Phase 7A](FILESYSTEM-WRITES.md) for the private outbound diagnostic
+and ephemeral write grants. No actual remote mutation API yet.
