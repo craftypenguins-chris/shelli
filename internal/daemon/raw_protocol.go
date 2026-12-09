@@ -50,6 +50,7 @@ func rawFixture(n int) []byte {
 // All fields are protected by Server.mu, as for ordinary frame capture.
 type rawProbeCapture struct {
 	transaction bool
+	download bool
 	stream bool
 	expected []streamExpected
 	matched int
