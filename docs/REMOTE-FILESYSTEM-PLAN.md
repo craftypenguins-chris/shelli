@@ -2,7 +2,7 @@
 
 Project-wide sequencing and status: [Master development roadmap](DEVELOPMENT-ROADMAP.md).
 
-Status: filesystem operations proposed, not implemented; Phase 4E initial receive primitive implemented, awaiting validation. Linux/Bash first. This document is a design
+Status: initial M1 read-only implementation committed; full regression pending. See [REMOTE-FILESYSTEM.md](REMOTE-FILESYSTEM.md) for actual API and limits. Remaining sections are historical design proposals unless explicitly validated. Linux/Bash first. This document is a design
 baseline for the feature/agent-execution branch, not a description of shipped APIs.
 
 ## Objective and non-goals
@@ -266,3 +266,10 @@ read-only inline. Safe writes next, scalable transfer and mount after evidence.
 Limits and command spelling are proposed defaults, subject to validation.
 No implementation, benchmarks or transport proof of concept have been done
 under this design yet.
+
+M1 implementation uses 60 KiB ranges to leave metadata room within the 64 KiB
+private envelope, a 1 MiB file limit, and 1000-entry nonrecursive listings.
+Downloads pin instance/generation/version between independently leased ranges
+and verify full SHA-256 before local no-overwrite publication. Multi-round
+exclusive leases, actual race-safe remote resolution, writes, bulk transports
+and mounts remain future work. Phase 5F full regression passed at 844573a.
