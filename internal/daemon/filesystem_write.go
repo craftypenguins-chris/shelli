@@ -191,15 +191,20 @@ func fsWriteCommitSource(create bool) string {
 	return fsWriteCommit+fsWriteReplaceChecks+fsWritePublishReplace
 }
 
-func fsWriteProducer(source string,args ...string) string {
+func fsWriteArgv(source string,args ...string) []string {
 	var buf bytes.Buffer
 	z,_:=zlib.NewWriterLevel(&buf,zlib.BestCompression)
 	_,_=z.Write([]byte(fsWriteCommon+source))
 	_ = z.Close()
 	encoded:=base64.StdEncoding.EncodeToString(buf.Bytes())
 	code:="import zlib,base64;exec(zlib.decompress(base64.b64decode('"+encoded+"')))"
-	out:="command python3 -c "+bashQuote(code)
-	for _,arg:=range args { out+=" "+fsWriteWord(arg) }
+	return append([]string{"python3","-c",code},args...)
+}
+
+func fsWriteProducer(source string,args ...string) string {
+	argv:=fsWriteArgv(source,args...)
+	out:="command python3 -c "+bashQuote(argv[2])
+	for _,arg:=range argv[3:] { out+=" "+fsWriteWord(arg) }
 	return out
 }
 
