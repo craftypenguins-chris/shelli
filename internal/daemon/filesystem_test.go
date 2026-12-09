@@ -60,7 +60,16 @@ func TestFilesystemManagedRead(t *testing.T) {
 	if err!=nil || meta.Metadata==nil || meta.Metadata.Size!=int64(len(want)) || meta.Metadata.Mode!=0600 || meta.Metadata.Type!="file" { t.Fatalf("stat: %+v %v",meta.Metadata,err) }
 	req:=FSRequest{Operation:"read",Path:[]byte(name),Length:MaxFSRead,ExpectedVersion:meta.Metadata.Version,ExpectedInstance:meta.InstanceID,ExpectedGeneration:meta.ContextGeneration}
 	first,err:=call(req)
-	if err!=nil || first.EOF || !bytes.Equal(first.Data,want[:MaxFSRead]) { t.Fatalf("first range: %v",err) }
+	if err!=nil || first.EOF || !bytes.Equal(first.Data,want[:MaxFSRead]) {
+		// Only on failure: inspect the same GNU pipeline in the bound
+		// disposable fixture. Discard file bytes; stderr may name ONLY
+		// this synthetic test path. No production FS RPC exposes stderr.
+		diagnostic:="( export LC_ALL=C; set -o pipefail; p="+bashQuote(name)+"; command dd if=\"$p\" iflag=skip_bytes,count_bytes,fullblock,nofollow,nonblock skip=0 count=61440 status=none | command base64 -w0 >/dev/null; builtin printf '\\nPIPESTATUS: %s\\n' \"${PIPESTATUS[*]}\" )"
+		out,diagErr:=c.ShellExec(session,diagnostic,5)
+		if out!=nil { t.Logf("synthetic fixture read diagnostic: %q (exit %d)",out.Output,out.ExitCode) }
+		if diagErr!=nil { t.Logf("fixture diagnostic unavailable: %v",diagErr) }
+		t.Fatalf("first range: %v (EOF=%t, bytes=%d)",err,first.EOF,len(first.Data))
+	}
 	req.Offset=MaxFSRead
 	last,err:=call(req)
 	if err!=nil || !last.EOF || !bytes.Equal(last.Data,want[MaxFSRead:]) { t.Fatalf("last range: %v",err) }
