@@ -19,11 +19,15 @@ type RawProbeResult struct {
 }
 
 func rawHelperCommand(id string,size,timeout int) string {
+	return machineHelperCommand(rawProbeHelper,id,size,timeout)
+}
+
+func machineHelperCommand(source,id string,size,timeout int) string {
 	var buf bytes.Buffer
 	z,_:=zlib.NewWriterLevel(&buf,zlib.BestCompression)
-	_,_=z.Write([]byte(rawProbeHelper))
+	_,_=z.Write([]byte(source))
 	_ = z.Close()
-	d:=sha256.Sum256([]byte(rawProbeHelper))
+	d:=sha256.Sum256([]byte(source))
 	code:="import zlib,base64,hashlib;s=zlib.decompress(base64.b64decode('"+base64.StdEncoding.EncodeToString(buf.Bytes())+"'));assert hashlib.sha256(s).hexdigest()=='"+hex.EncodeToString(d[:])+"';exec(s)"
 	return "command python3 -I -S -u -c "+bashQuote(code)+" "+bashQuote(id)+" "+strconv.Itoa(size)+" "+strconv.Itoa(timeout)+" 2>/dev/null"
 }
@@ -32,13 +36,23 @@ func rawHelperCommand(id string,size,timeout int) string {
 // paths or source. The explicit disposable-session acknowledgement is
 // required because uncatchable helper failure can leave a raw terminal.
 func (s *Server) handleRawProbe(req Request) (response Response) {
-	if !req.Force || req.FS!=nil || req.WriteFS!=nil || len(req.Upload)!=0 || req.PayloadSize<0 || req.PayloadSize>MaxRawProbe || req.TimeoutSec<1 || req.TimeoutSec>30 || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) {
+	stream:=req.Action=="machine-stream-probe"
+	if !req.Force || req.FS!=nil || req.WriteFS!=nil || req.TimeoutSec<1 || req.TimeoutSec>30 || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) ||
+		(!stream && (len(req.Upload)!=0 || req.PayloadSize<0 || req.PayloadSize>MaxRawProbe)) ||
+		(stream && (len(req.Upload)>MaxStreamProbe || req.PayloadSize!=0)) {
 		return Response{Error:"INVALID_REQUEST: raw probe requires disposable-session acknowledgement, size 0–65536, timeout 1–30 and paired context pins"}
 	}
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
-	probePacket,closePacket,err:=rawProbePackets(id,req.PayloadSize)
-	if err!=nil { return Response{Error:err.Error()} }
+	var probePacket,closePacket []byte
+	data:=req.Upload
+	backend,event,source:="armored-pty-v2","stream_probe",streamProbeHelper
+	if !stream {
+		backend,event,source="raw-pty-v1","raw_probe",rawProbeHelper
+		data=rawFixture(req.PayloadSize)
+		probePacket,closePacket,err=rawProbePackets(id,req.PayloadSize)
+		if err!=nil { return Response{Error:err.Error()} }
+	}
 	s.mu.Lock()
 	h:=s.handles[req.Name]
 	if s.stopping || h==nil || h.managed==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || h.screen!=nil {
@@ -58,14 +72,14 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH"}
 	}
 	guard:=ShellGuard{Context:active.Token}
-	wire:=guardedShellFrame(id,rawHelperCommand(id,req.PayloadSize,req.TimeoutSec),guard)
+	wire:=guardedShellFrame(id,machineHelperCommand(source,id,len(data),req.TimeoutSec),guard)
 	if len(wire)>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: raw bootstrap exceeds physical command limit"} }
 	count:=0
 	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
 	if count>=maxMachineOperations || !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds {
 		resp:=s.denyPolicyLocked(h,"machine_capacity_or_deadline"); s.mu.Unlock(); return resp
 	}
-	if !s.admitAuditLocked(h,"raw_probe") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
+	if !s.admitAuditLocked(h,event) { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	h.agentBusy=true; h.privateMode=true
 	l:=transitionLease{s:s,h:h,p:h.pty,name:h.name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
 	s.mu.Unlock()
@@ -77,12 +91,12 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		h.rawCapture=nil; h.privateFrame=nil; h.agentBusy=false
 		if safe && l.checkLocked()==nil && !s.stopping && !childEnded(m) && m.instance==instance && m.generation==generation && m.token==active.Token && managedPromptReady(h.terminalTail,active.prompt) {
 			h.privateMode=false
-			s.auditLocked(h,"raw_probe","verified_return")
+			s.auditLocked(h,event,"verified_return")
 		} else {
 			if safe { response=uncertain("context changed at release") }
 			h.agentPoisoned=true
 			m.uncertainReason="raw_transport_uncertain"
-			s.auditLocked(h,"raw_probe","uncertain")
+			s.auditLocked(h,event,"uncertain")
 		}
 		s.refreshManagedLocked(h,time.Now())
 	}()
@@ -113,7 +127,8 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		return Response{Error:"UNSUPPORTED: Python 3 raw helper unavailable"}
 	}
 	if len(before.Data)==0 || len(before.Data)>1024 { return uncertain("invalid terminal settings") }
-	cap:=newRawProbeCapture(id,req.PayloadSize)
+	cap:=newRawProbeCapture(id,len(data))
+	if stream { cap=newStreamCapture(id,data) }
 	s.mu.Lock()
 	if l.checkLocked()!=nil || s.stopping || childEnded(m) || expiredContext(m,time.Now(),true)!="" || !managedPromptReady(h.terminalTail,active.prompt) {
 		s.mu.Unlock(); return uncertain("raw bootstrap context lost")
@@ -150,11 +165,22 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		})
 	}
 	if e=wait(1,false); e!=nil { return uncertain("READY: "+e.Error()) }
-	data:=rawFixture(req.PayloadSize)
-	if e=send(probePacket,1); e!=nil { return uncertain("PROBE: "+e.Error()) }
-	if e=wait(2,false); e!=nil { return uncertain("ECHO: "+e.Error()) }
-	if e=send(closePacket,2); e!=nil { return uncertain("CLOSE: "+e.Error()) }
-	if e=wait(3,true); e!=nil { return uncertain("ACK/return: "+e.Error()) }
+	phase:=1
+	if stream {
+		for _,chunk:=range streamChunks(data) {
+			if e=send(streamPacket(id,'P',phase,chunk),phase); e!=nil { return uncertain("stream dispatch: "+e.Error()) }
+			phase++
+			if e=wait(phase,false); e!=nil { return uncertain("stream response: "+e.Error()) }
+		}
+		digest:=sha256.Sum256(data)
+		closePacket=streamPacket(id,'Q',phase,digest[:])
+	} else {
+		if e=send(probePacket,phase); e!=nil { return uncertain("PROBE: "+e.Error()) }
+		phase++
+		if e=wait(phase,false); e!=nil { return uncertain("ECHO: "+e.Error()) }
+	}
+	if e=send(closePacket,phase); e!=nil { return uncertain("CLOSE: "+e.Error()) }
+	if e=wait(phase+1,true); e!=nil { return uncertain("ACK/return: "+e.Error()) }
 	s.mu.Lock()
 	out:=cap.finish.result()
 	echo:=append([]byte(nil),cap.echo...)
@@ -168,7 +194,7 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	s.mu.Unlock()
 	d:=sha256.Sum256(echo)
 	safe=true
-	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(echo),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:"raw-pty-v1"}}
+	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(echo),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend}}
 }
 
 func (c *Client) RawProbe(name string,size,timeout int,guard ShellGuard,instance string,generation int)(RawProbeResult,error) {
@@ -177,5 +203,17 @@ func (c *Client) RawProbe(name string,size,timeout int,guard ShellGuard,instance
 	if e!=nil { return RawProbeResult{},e }
 	d:=sha256.Sum256(rawFixture(size))
 	if r.Backend!="raw-pty-v1" || !r.TerminalRestored || r.Size!=size || !bytes.Equal(r.Data,rawFixture(size)) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: raw probe response mismatch") }
+	return r,nil
+}
+
+
+// StreamProbe tests a relay-safe multi-packet exchange. It is bounded and
+// diagnostic-only; no remote path, file write or arbitrary code is accepted.
+func (c *Client) StreamProbe(name string,data []byte,timeout int,guard ShellGuard,instance string,generation int)(RawProbeResult,error) {
+	if len(data)>MaxStreamProbe || timeout<1 || timeout>30 || !validMachinePin(instance,generation) { return RawProbeResult{},fmt.Errorf("INVALID_REQUEST: stream probe limits or pins") }
+	r,e:=decodeTask[RawProbeResult](c.send(Request{Action:"machine-stream-probe",Name:name,Force:true,Upload:data,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context,ExpectedInstance:instance,ExpectedGeneration:generation}))
+	if e!=nil { return RawProbeResult{},e }
+	d:=sha256.Sum256(data)
+	if r.Backend!="armored-pty-v2" || !r.TerminalRestored || r.Size!=len(data) || !bytes.Equal(r.Data,data) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: stream probe response mismatch") }
 	return r,nil
 }
