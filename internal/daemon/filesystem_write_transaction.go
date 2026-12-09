@@ -14,11 +14,17 @@ import (
 var fsStageIdentity=regexp.MustCompile("^OK:([0-9]{1,20}:[0-9]{1,20}):([0-9]{1,20}:[0-9]{1,20})$")
 var errArmoredWriteNotAdmitted=errors.New("WRITE_AUTHORIZATION_LOST")
 
+func fsWriteTimeoutLimit(backend string) int {
+	if backend==FSBackendArmored { return 120 }
+	return 30
+}
+
 func (s *Server) handleFilesystemWrite(req Request) (response Response) {
-	if req.WriteFS==nil || req.TimeoutSec<1 || req.TimeoutSec>30 || req.ExpectedInstance=="" || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) || req.ExpectContext=="" { return Response{Error:"INVALID_REQUEST: write requires exact context pins and timeout 1–30 seconds"} }
+	if req.WriteFS==nil || req.TimeoutSec<1 || req.ExpectedInstance=="" || !validMachinePin(req.ExpectedInstance,req.ExpectedGeneration) || req.ExpectContext=="" { return Response{Error:"INVALID_REQUEST: write requires exact context pins and positive timeout"} }
 	r:=*req.WriteFS
 	if err:=r.validate(); err!=nil { return Response{Error:err.Error()} }
 	armored:=r.Backend==FSBackendArmored
+	if req.TimeoutSec>fsWriteTimeoutLimit(r.Backend) { return Response{Error:"INVALID_REQUEST: write timeout exceeds backend limit"} }
 	if armored!=(req.Action=="filesystem-stream-write") { return Response{Error:"INVALID_REQUEST: write backend/action mismatch"} }
 	backend:=FSBackendInline
 	chunkSize:=fsWriteChunk
@@ -202,7 +208,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 
 func (c *Client) FilesystemWrite(name string,r FSWriteRequest,timeout int,guard ShellGuard,instance string,generation int)(FSWriteResult,error) {
 	if err:=r.validate(); err!=nil { return FSWriteResult{},err }
-	if instance=="" || !validMachinePin(instance,generation) || guard.Context=="" || timeout<1 || timeout>30 { return FSWriteResult{},fmt.Errorf("INVALID_REQUEST: exact context pins and timeout required") }
+	if instance=="" || !validMachinePin(instance,generation) || guard.Context=="" || timeout<1 || timeout>fsWriteTimeoutLimit(r.Backend) { return FSWriteResult{},fmt.Errorf("INVALID_REQUEST: exact context pins and timeout required") }
 	action:="filesystem-write"
 	if r.Backend==FSBackendArmored { action="filesystem-stream-write" }
 	resp,err:=c.send(Request{Action:action,Name:name,WriteFS:&r,TimeoutSec:timeout,ExpectedInstance:instance,ExpectedGeneration:generation,ExpectContext:guard.Context,ExpectHost:guard.Host,ExpectUser:guard.User})
