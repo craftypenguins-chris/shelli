@@ -37,6 +37,13 @@ func newFrameID() (string,error) {
 	return hex.EncodeToString(b[:]),nil
 }
 
+// Docker's attach escape parser is independent of termios raw mode.
+// Reserve a sequence outside ordinary command input for managed execs.
+// Raw diagnostics must explicitly reject packets containing this sequence.
+// This is per exec; never change the user's global Docker configuration.
+const managedDockerDetachKeys = "ctrl-^,ctrl-^,ctrl-^,ctrl-^,ctrl-^,ctrl-^,ctrl-^,ctrl-^"
+const managedDockerDetachBytes = "\x1e\x1e\x1e\x1e\x1e\x1e\x1e\x1e"
+
 var dockerName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*$")
 var dockerID = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -276,7 +283,7 @@ func (s *Server) handleTransition(req Request) Response {
 			return Response{Error:"Docker destination identity probe failed; parent retained"}
 		}
 		target=resolved
-		launch="command docker exec -it "+resolved+" env PS1="+prompt+" bash --noprofile --norc -i"
+		launch="command docker exec -it --detach-keys="+managedDockerDetachKeys+" "+resolved+" env PS1="+prompt+" bash --noprofile --norc -i"
 	}
 	capture,err:=l.register(id,0)
 	if err!=nil { return fail(err) }
