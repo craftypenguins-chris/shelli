@@ -87,3 +87,6 @@ Phase 5E adds file_history_bytes (default 64 MiB per session),
 archive_max_bytes (default 1 GiB) and archive_max_count (default 128).
 See [history retention](HISTORY-RETENTION.md) for destructive eviction,
 startup compaction, archive admission and safe display semantics.
+
+Phase 5F adds optional daemon-wide policy ceilings and bounded audit
+rotation, with opt-in required admission audit. See [operation policy](OPERATION-POLICY.md).
