@@ -189,8 +189,22 @@ func fsWriteProducer(source string,args ...string) string {
 	encoded:=base64.StdEncoding.EncodeToString(buf.Bytes())
 	code:="import zlib,base64;exec(zlib.decompress(base64.b64decode('"+encoded+"')))"
 	out:="command python3 -c "+bashQuote(code)
-	for _,arg:=range args { out+=" "+bashQuote(arg) }
+	for _,arg:=range args { out+=" "+fsWriteWord(arg) }
 	return out
+}
+
+// These arguments are normally base64, hexadecimal, decimal or fixed
+// mode/pin tokens. A nonempty word made exclusively of this alphabet
+// has no Bash expansion or syntax. Everything else, including empty
+// strings, still uses the existing exact byte quoting. This saves the
+// nested quote overhead without weakening literal argument handling.
+func fsWriteWord(arg string) string {
+	if arg=="" { return bashQuote(arg) }
+	for i:=0;i<len(arg);i++ {
+		c:=arg[i]
+		if !(c>='a' && c<='z' || c>='A' && c<='Z' || c>='0' && c<='9' || strings.ContainsRune("+/=:-_",rune(c))) { return bashQuote(arg) }
+	}
+	return arg
 }
 
 func fsWriteArgs(r FSWriteRequest,id,parentPin,stagePin string,extra ...string) []string {
