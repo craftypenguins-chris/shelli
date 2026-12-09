@@ -157,3 +157,5 @@ T2C stream-status reports the latest bounded in-memory diagnostic operation; str
 T3A read-only filesystem operations may explicitly select `--backend armored-pty-v2` after validation; default remains inline-gnu. Do not silently fall back. Uncertain armored transport stops the owned local launcher; recreate and verify the context before further operations. Writes remain on the validated inline backend, require existing grants, and must not be automatically retried.
 
 T3B explicitly selectable armored fs write backend is under validation. Do not use it as a bulk transfer or bypass write grants. Same 4096-byte/0600 restrictions; uncertain outcome requires manual inspection, never replay or fallback. Inline remains default until migration validation.
+
+T4A armored staged write uses one foreground transaction helper with digest-pinned inert manifest and separate grant-controlled triggers. Keep exact pins, 4096-byte cap and existing metadata policy; inline remains default. Unknown outcome still requires manual inspection and no replay. T4A validation pending; no bulk API yet.
