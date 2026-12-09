@@ -427,5 +427,8 @@ checksum and locally staged verified downloads implemented over the private
 machine channel. Validated at 4c2d954 on 2026-12-09 (17 suites, 113.6s), including Ubuntu GNU provider compatibility. No remote filesystem writes yet.
 
 Phase 7A: [private outbound protocol and write grants](FILESYSTEM-WRITES.md).
-Implemented, full regression pending. Phase 7B will implement staged
-create and replacement; subsequent work will cover metadata and patching.
+Validated at 0b41199 on 2026-12-09 (17 suites, 112.9s).
+Phase 7B implements bounded staged create-only and conditional replacement
+with explicit grants, private transfer and a restrictive metadata subset;
+full regression pending. Phase 7C broader metadata/conflict coverage, 7D
+patch/diff remain pending.
