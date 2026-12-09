@@ -76,7 +76,7 @@ S="/usr/bin/gnustat" if os.access("/usr/bin/gnustat",os.X_OK) else "stat"
 def openstage(mode):
  f=os.open(stage,mode|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
  s=os.fstat(f)
- if ident(s)!=sys.argv[4] or not private(s): fail("S`E_CHANGED")
+ if ident(s)!=sys.argv[4] or not private(s): fail("STAGE_CHANGED")
  return f
 def samepath(name,s):
  return signature(os.stat(name,dir_fd=d,follow_symlinks=False))==signature(s)
@@ -101,7 +101,7 @@ try:
   else: fail("CONFLICT")
  os.umask(0o077)
  f=os.open(stage,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=d)
-except OSError: fail("S`E_CREATE_FAILED")
+except OSError: fail("STAGE_CREATE_FAILED")
 s=os.fstat(f)
 print("OK:"+ident(os.fstat(d))+":"+ident(s),end="")
 `
@@ -109,16 +109,16 @@ const fsWriteAppend = `
 f=openstage(os.O_WRONLY|os.O_APPEND)
 b=base64.b64decode(sys.argv[5],validate=True)
 s=os.fstat(f)
-if s.st_size!=int(sys.argv[6]) or len(b)>384 or s.st_size+len(b)>4096: fail("S`E_CHANGED")
+if s.st_size!=int(sys.argv[6]) or len(b)>384 or s.st_size+len(b)>4096: fail("STAGE_CHANGED")
 try:
  n=os.write(f,b)
- if n!=len(b) or os.fstat(f).st_size!=s.st_size+n: fail("S`E_WRITE_FAILED")
-except OSError: fail("S`E_WRITE_FAILED")
+ if n!=len(b) or os.fstat(f).st_size!=s.st_size+n: fail("STAGE_WRITE_FAILED")
+except OSError: fail("STAGE_WRITE_FAILED")
 print("OK",end="")
 `
 const fsWriteCleanup = `
 f=openstage(os.O_RDONLY)
-if not samepath(stage,os.fstat(f)): fail("S`E_CHANGED")
+if not samepath(stage,os.fstat(f)): fail("STAGE_CHANGED")
 os.unlink(stage,dir_fd=d)
 print("OK",end="")
 `
@@ -128,23 +128,28 @@ want=sys.argv[5]
 size=int(sys.argv[6])
 s=os.fstat(f)
 if os.listxattr(f): fail("UNSUPPORTED_METADATA")
-if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("S`E_CHANGED")
+if digest(f,4096)!=(want,size) or not samepath(stage,s): fail("STAGE_CHANGED")
 os.fsync(f)
 if sys.argv[7]!="create":
- try: old=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
+ try:
+  before=os.stat(leaf,dir_fd=d,follow_symlinks=False)
+  if not private(before): fail("UNSUPPORTED_METADATA")
+  old=os.open(leaf,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
  except OSError: fail("CONFLICT")
  o=os.fstat(old)
+ if signature(o)!=signature(before): fail("CONFLICT")
  if not private(o) or o.st_gid!=s.st_gid or os.listxattr(old): fail("UNSUPPORTED_METADATA")
  raw=subprocess.check_output([S,"-L","--printf","%f|%s|%u|%g|%d|%i|%y|%z","--","/proc/self/fd/%d"%old],pass_fds=(old,))
  prefix=sys.argv[8].encode("ascii")
  version=hashlib.sha256(prefix+p+raw).hexdigest()
  if version!=sys.argv[9] or digest(old,1048576)[0]!=sys.argv[10] or not samepath(leaf,o) or signature(os.fstat(old))!=signature(o): fail("CONFLICT")
  if os.listxattr(old): fail("UNSUPPORTED_METADATA")
-if not samepath(stage,s): fail("S`E_CHANGED")
+if not samepath(stage,s): fail("STAGE_CHANGED")
 # From here a failure may be post-publication. Never report unchanged.
 try:
  if sys.argv[7]=="create":
-  os.link(stage,leaf,src_dir_fd=d,dst_dir_fd=d,follow_symlinks=False)
+  try: os.link(stage,leaf,src_dir_fd=d,dst_dir_fd=d,follow_symlinks=False)
+  except FileExistsError: fail("CONFLICT")
   os.unlink(stage,dir_fd=d)
  else:
   os.replace(stage,leaf,src_dir_fd=d,dst_dir_fd=d)
