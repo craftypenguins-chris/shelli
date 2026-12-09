@@ -412,7 +412,7 @@ filesystem transactions, and comprehensive terminal sanitization remain pending.
 - 5C: reusable [connection profiles](CONNECTION-PROFILES.md) with strict private JSON, local/SSH/Teleport launchers, snapshot execution and privilege defaults, and guarded replacement. Validated at d79835c on 2026-12-04 (17 suites, 118.8s).
 - 5D: [daemon version, configuration and diagnostics](DAEMON-CONFIGURATION.md): private startup JSON, effective settings and binary identity, read-only doctor, restart preflight and explicit apply. Validated at 0c86e7b on 2026-12-04 (17 suites, 143.8s).
 - 5E: [terminal display safety and bounded history retention](HISTORY-RETENTION.md), journaled file compaction, cursor-loss accounting, and non-destructive archive budgets. Full regression passed on 2026-12-09 (17 suites, 94.6s; checkout reported up to date at 0bdafd9).
-- 5F: [operation policies and audit improvements](OPERATION-POLICY.md): daemon API admission ceilings, optional restrictions, private bounded audit rotation, strict admission failure latch. Implemented; full regression pending.
+- 5F: [operation policies and audit improvements](OPERATION-POLICY.md): daemon API admission ceilings, optional restrictions, private bounded audit rotation, strict admission failure latch. Validated at 844573a on 2026-12-09 (17 suites, 97.9s).
 
 Phase 5A deliberately does not infer network health from an open PTY,
 automatically authenticate/reconnect, or terminate a timed-out launcher.
@@ -420,3 +420,8 @@ automatically authenticate/reconnect, or terminate a timed-out launcher.
 Phase 5B intentionally retains the existing stopped TTL policy, does not
 promise remote process-tree termination, and does not add a general archive
 restore or reader-pinning API. Archive retention and disk limits remain Phase 5E work.
+
+Phase 6 / M1 initial read-only filesystem implementation: see
+[REMOTE-FILESYSTEM.md](REMOTE-FILESYSTEM.md). Capabilities, stat, ls, read,
+checksum and locally staged verified downloads implemented over the private
+machine channel. Full regression pending. No remote filesystem writes yet.
