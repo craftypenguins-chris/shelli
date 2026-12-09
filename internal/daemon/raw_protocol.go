@@ -49,6 +49,7 @@ func rawFixture(n int) []byte {
 // terminal markers, control bytes and prompt lookalikes are just data.
 // All fields are protected by Server.mu, as for ordinary frame capture.
 type rawProbeCapture struct {
+	transaction bool
 	stream bool
 	expected []streamExpected
 	matched int
