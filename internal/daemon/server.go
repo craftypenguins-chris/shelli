@@ -429,7 +429,7 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleTask(req)
 	case "machine-probe":
 		resp = s.handleMachineProbe(req)
-	case "machine-raw-probe":
+	case "machine-raw-probe", "machine-stream-probe":
 		resp = s.handleRawProbe(req)
 	case "machine-upload-probe":
 		resp = s.handleUploadProbe(req)
