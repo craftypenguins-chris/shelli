@@ -84,6 +84,51 @@ assert r["operation"]=="hash" and r["cancelled"] and r["terminal_restored"]
 assert r["size"]==len(d)==65536 and r["sha256"]==hashlib.sha256(d).hexdigest()
 assert not r["data_base64"]
 ' "$fixture" || { rm -f -- "$fixture"; fail "cancellation receipt invalid"; }
+  # Run the probe and controller concurrently. Pin the new operation, not
+  # the previous finished probe. Only metadata crosses the control socket.
+  python3 - "$bin" "$session" "$fixture" "$original" <<'PYLIVE' || { rm -f -- "$fixture"; fail "live stream cancellation failed"; }
+import sys,subprocess,time,json,hashlib
+binary,session,fixture,token=sys.argv[1:]
+def status():
+    return json.loads(subprocess.check_output([binary,"machine","stream-status",session,"--json"],timeout=5))
+previous=status()
+assert previous["state"]=="cancelled" and previous["acknowledged_bytes"]==65536
+p=subprocess.Popen([binary,"machine","stream-probe",session,"--disposable","--from",fixture,"--operation","hash","--json","--expect-context",token],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+try:
+    deadline=time.monotonic()+8
+    while time.monotonic()<deadline:
+        st=status()
+        if st["operation_id"]!=previous["operation_id"] and st["state"] in ("starting","transferring"):
+            break
+        if p.poll() is not None:
+            raise AssertionError("probe finished before live cancellation")
+        time.sleep(.01)
+    else:
+        raise AssertionError("active operation unavailable")
+    cancel=[binary,"machine","stream-cancel",session,st["operation_id"],"--expect-instance",st["instance_id"],"--expect-generation",str(st["context_generation"]),"--json"]
+    receipt=json.loads(subprocess.check_output(cancel,timeout=5))
+    assert receipt["cancel_requested"] and receipt["operation_id"]==st["operation_id"]
+    out,err=p.communicate(timeout=35)
+    assert p.returncode==0,err.decode(errors="replace")
+    r=json.loads(out)
+    final=status()
+    assert final["operation_id"]==r["operation_id"]==st["operation_id"]
+    assert final["state"]=="cancelled" and final["cancel_requested"] and final["terminal_restored"]
+    assert not final["launcher_stop_requested"] and final["finished_at"]
+    assert r["live_cancelled"] and r["cancelled"] and r["terminal_restored"]
+    assert receipt["acknowledged_bytes"]<=r["size"]<=262144
+    assert final["acknowledged_bytes"]==r["size"] and r["size"]%65536==0
+    assert r["size"]-receipt["acknowledged_bytes"]<=65536
+    with open(fixture,"rb") as f: d=f.read(r["size"])
+    assert hashlib.sha256(d).hexdigest()==r["sha256"]
+    assert subprocess.run(cancel,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode!=0
+finally:
+    if p.poll() is None:
+        # The daemon owns the operation and its finite deadline. Do not
+        # inject terminal input or attempt an unsafe recovery.
+        p.kill()
+        p.communicate()
+PYLIVE
   expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --operation exec
   expect_fail "$bin" machine stream-probe "$session" --disposable --from "$fixture" --cancel-after 5
   expect_fail "$bin" machine stream-probe "$session" --from "$fixture"
@@ -95,5 +140,5 @@ assert not r["data_base64"]
   expect_fail "$bin" machine probe "$session" --expect-context wrong
   [[ $("$bin" context "$session") == "$original" ]] || fail "machine operation changed context"
   [[ $("$bin" exec "$session" --shell 'printf healthy') == healthy ]] || fail "normal execution after machine probe failed"
-  echo "PASS: private binary payload, raw PTY, armored echo/hash/cancel, terminal restoration and unchanged local history ($session)"
+  echo "PASS: private binary payload, raw PTY, armored echo/hash/planned/live cancel, terminal restoration and unchanged local history ($session)"
 }
