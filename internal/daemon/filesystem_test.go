@@ -35,6 +35,16 @@ func TestFilesystemManagedRead(t *testing.T) {
 func testFilesystemManagedRead(t *testing.T,backend string) {
 	if runtime.GOOS!="linux" { t.Skip("GNU/Linux filesystem backend") }
 	dir:=privateTestDir(t)
+	var longPath string
+	if backend==FSBackendArmored {
+		longDir:=filepath.Join(dir,strings.Repeat("\xff",180),strings.Repeat("\xfe",180))
+		if err:=os.MkdirAll(longDir,0700); err!=nil { t.Fatal(err) }
+		n:=512-len(longDir)-1
+		if n<1 || n>255 { t.Fatal("invalid long path fixture") }
+		longPath=filepath.Join(longDir,strings.Repeat("\xfd",n))
+		if len(longPath)!=512 { t.Fatal("long path fixture length") }
+		if err:=os.WriteFile(longPath,[]byte("long path fixture"),0600); err!=nil { t.Fatal(err) }
+	}
 	name:=filepath.Join(dir,"weird ' ; $(printf nope)\n\xff")
 	want:=make([]byte,MaxFSRead+1024)
 	for i:=range want { want[i]=byte(i) }
@@ -65,6 +75,8 @@ func testFilesystemManagedRead(t *testing.T,backend string) {
 	meta,err:=call(FSRequest{Operation:"stat",Path:[]byte(name)})
 	if err!=nil || meta.Metadata==nil || meta.Metadata.Size!=int64(len(want)) || meta.Metadata.Mode!=0600 || meta.Metadata.Type!="file" || meta.Backend!=backend { t.Fatalf("stat: %+v %v",meta.Metadata,err) }
 	if backend==FSBackendArmored {
+		long,e:=call(FSRequest{Operation:"read",Path:[]byte(longPath),Length:64})
+		if e!=nil || !bytes.Equal(long.Data,[]byte("long path fixture")) || !long.EOF { t.Fatalf("512-byte path: %v",e) }
 		inline,e:=c.Filesystem(session,FSRequest{Backend:FSBackendInline,Operation:"stat",Path:[]byte(name)},10,guard)
 		if e!=nil || inline.Metadata==nil || *inline.Metadata!=*meta.Metadata { t.Fatalf("cross-backend metadata mismatch: %v",e) }
 	}
