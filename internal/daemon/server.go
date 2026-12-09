@@ -430,6 +430,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleUploadProbe(req)
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
+	case "filesystem-grant-write", "filesystem-revoke-write":
+		resp = s.handleFilesystemGrant(req)
 	case "task-cancel", "task-input":
 		resp = s.handleTaskControl(req)
 	case "task-start", "task-start-interactive", "shell-exec", "shell-exec-guarded", "task-start-default", "task-start-interactive-default", "shell-exec-default", "shell-exec-guarded-default":
