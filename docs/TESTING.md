@@ -173,3 +173,10 @@ write fixtures in local/remote managed tasks and privileged transitions.
 Python 3 is required in those contexts. Only disposable temporary directory
 fixtures are modified; no operator configuration is changed. Full regression
 pending.
+
+Phase 7B initial validation (4201e61): 12/17 passed. The helper passed
+in go-test/go-race; the replacement frame was 3564 bytes (>3500), also
+rejected before dispatch in all three write integration suites. Separate
+commit scripts and compact literal-word encoding retain the 3500-byte
+limit. Added frame length and quoting cases, exact conflict/denial checks,
+and round-specific preflight byte diagnostics. Full regression pending.
