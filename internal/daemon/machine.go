@@ -111,6 +111,7 @@ func (s *Server) privateRound(l transitionLease,id,input string,guard ShellGuard
 }
 
 func (s *Server) handleMachineProbe(req Request) Response {
+	if req.FS!=nil { return Response{Error:"filesystem request requires filesystem-readonly action"} }
 	if req.PayloadSize<0 || req.PayloadSize>MaxMachinePayload || req.TimeoutSec<1 || req.TimeoutSec>30 {
 		return Response{Error:"machine probe requires size 0–65536 and timeout 1–30 seconds"}
 	}
