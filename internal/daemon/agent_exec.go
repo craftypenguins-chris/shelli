@@ -154,6 +154,10 @@ func (s *Server) handleShellExec(req Request) Response {
 		return Response{Error:"privileged context expired; explicitly leave or close session; command not sent"}
 	}
 	binding := req.Action == "context-bind" || req.Action == "context-bind-instance"
+	policy:=s.operationPolicy()
+	reason:=""
+	if h.managed==nil && policy.RequireGuarded { reason="guarded_session_required" } else if interactive && policy.DenyInteractive { reason="interactive_denied" } else if !binding && ((!detached && req.TimeoutSec>policy.MaxExecSeconds) || (detached && req.TimeoutSec>policy.MaxTaskSeconds)) { reason="execution_deadline_exceeds_ceiling" } else if !s.activeOperationCapacityLocked() { reason="operation_capacity" }
+	if reason!="" { resp:=s.denyPolicyLocked(h,reason); s.mu.Unlock(); return resp }
 	if req.Action=="context-bind-instance" && (h.managed==nil || req.ExpectedInstance=="" || req.ExpectedInstance!=h.managed.instance) { s.mu.Unlock(); return Response{Error:"session instance changed before bind"} }
 	if binding {
 		if h.managed == nil || h.managed.token != "" {
@@ -188,6 +192,7 @@ func (s *Server) handleShellExec(req Request) Response {
 	}
 	var active ContextFrame
 	if h.managed != nil && !binding && len(h.managed.stack)>0 { active=h.managed.stack[len(h.managed.stack)-1] }
+	if !s.admitAuditLocked(h,"framed_execution") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	h.agentBusy = true
 	capture:=h.registerFrame(id,maxFrameOutput)
 	p := h.pty
