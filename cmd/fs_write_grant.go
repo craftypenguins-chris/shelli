@@ -62,7 +62,7 @@ func init() {
 				r,err:=daemon.NewClient().FilesystemWriteGrant(args[0],fsInstance,fsGeneration,fsContext,ttl,revoke)
 				if err!=nil { return err }
 				if asJSON { return printTaskJSON(r) }
-				if r.FilesystemWriteGranted { fmt.Printf("Write grant active until %s (generation %d); filesystem mutation API not yet implemented\n",r.FilesystemWriteGrantUntil.UTC().Format("2006-01-02T15:04:05Z"),r.Generation) } else { fmt.Println("Filesystem write grant inactive") }
+				if r.FilesystemWriteGranted { fmt.Printf("Write grant active until %s (generation %d)\n",r.FilesystemWriteGrantUntil.UTC().Format("2006-01-02T15:04:05Z"),r.Generation) } else { fmt.Println("Filesystem write grant inactive") }
 				return nil
 			}}
 		if !revoke { grantCmd.Flags().IntVar(&ttl,"ttl",300,"Grant lifetime in seconds (1–900)") }
