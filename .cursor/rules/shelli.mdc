@@ -151,3 +151,5 @@ backend yet. On uncertain transport, quarantine and destroy the test session;
 never send further input or retry on the uncertain context.
 
 T2B `machine stream-probe` additionally supports `--operation hash` and `--cancel-after N` for disposable fixtures only. Cancellation is preselected, not live interruption. Worker failure can leave the foreground gate parked; never send terminal commands to a quarantined context or assume remote cleanup occurred. Existing filesystem APIs remain inline until migration is validated.
+
+T2C stream-status reports the latest bounded in-memory diagnostic operation; stream-cancel requires its exact operation ID, instance and generation. Cancellation is requested, not verified complete, until a final cancelled receipt with restored terminal is available. An uncertain armored diagnostic stops the owned local launcher; inspect metadata, do not assume remote processes exited or reuse the failed context. No automatic replay. Diagnostics remain disposable-only; filesystem APIs are still inline.
