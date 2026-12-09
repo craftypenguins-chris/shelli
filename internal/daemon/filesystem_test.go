@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,7 @@ func TestFilesystemRequestValidation(t *testing.T) {
 }
 
 func TestFilesystemManagedRead(t *testing.T) {
+	if runtime.GOOS!="linux" { t.Skip("GNU/Linux filesystem backend") }
 	dir:=privateTestDir(t)
 	name:=filepath.Join(dir,"weird ' ; $(printf nope)\n\xff")
 	want:=make([]byte,MaxFSRead+1024)
@@ -32,6 +35,13 @@ func TestFilesystemManagedRead(t *testing.T) {
 	if err:=os.WriteFile(name,want,0600); err!=nil { t.Fatal(err) }
 	if err:=os.WriteFile(filepath.Join(dir,"empty"),nil,0600); err!=nil { t.Fatal(err) }
 	if err:=os.Symlink(name,filepath.Join(dir,"link")); err!=nil { t.Fatal(err) }
+	if err:=os.Symlink(dir,filepath.Join(dir,"alias")); err!=nil { t.Fatal(err) }
+	if err:=syscall.Mkfifo(filepath.Join(dir,"fifo"),0600); err!=nil { t.Fatal(err) }
+	large:=filepath.Join(dir,"large")
+	if err:=os.WriteFile(large,nil,0600); err!=nil { t.Fatal(err) }
+	if err:=os.Truncate(large,MaxFSInlineFile+1); err!=nil { t.Fatal(err) }
+	denied:=filepath.Join(dir,"denied")
+	if err:=os.WriteFile(denied,[]byte("private"),0000); err!=nil { t.Fatal(err) }
 	host,user:=managedIdentity(t)
 	c,cleanup:=setupTestServer(t)
 	defer cleanup()
@@ -70,6 +80,10 @@ func TestFilesystemManagedRead(t *testing.T) {
 	link,err:=call(FSRequest{Operation:"stat",Path:[]byte(filepath.Join(dir,"link"))})
 	if err!=nil || link.Metadata.Type!="symlink" { t.Fatalf("lstat: %v",err) }
 	if _,err=call(FSRequest{Operation:"read",Path:[]byte(filepath.Join(dir,"link")),Length:10}); err==nil { t.Fatal("symlink followed") }
+	for _,p:=range []string{filepath.Join(dir,"alias","empty"),filepath.Join(dir,"fifo"),large,filepath.Join(dir,"missing")} {
+		if _,err=call(FSRequest{Operation:"read",Path:[]byte(p),Length:10}); err==nil { t.Fatalf("unsafe read accepted: %q",p) }
+	}
+	if os.Geteuid()!=0 { if _,err=call(FSRequest{Operation:"read",Path:[]byte(denied),Length:10}); err==nil { t.Fatal("permission denied file read") } }
 	req.ExpectedGeneration++
 	if _,err=call(req); err==nil || !strings.Contains(err.Error(),"CONTEXT_MISMATCH") { t.Fatalf("generation mismatch: %v",err) }
 	req.ExpectedGeneration--
