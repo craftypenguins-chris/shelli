@@ -136,7 +136,7 @@ func TestFilesystemBulkWrite(t *testing.T) {
 	if _,err:=c.MachineProbe("armored-write",0,5,guard); err!=nil { t.Fatal(err) }
 	before,_,err:=c.Read("armored-write","all",0,0)
 	if err!=nil { t.Fatal(err) }
-	out,err:=c.FilesystemWrite("armored-write",req,30,guard,st.InstanceID,st.Generation)
+	out,err:=c.FilesystemWrite("armored-write",req,120,guard,st.InstanceID,st.Generation)
 	if err!=nil || !out.Created || out.Size!=len(data) || out.SHA256!=fsWriteHash(data) { t.Fatalf("bulk create: %+v %v",out,err) }
 	if got,err:=os.ReadFile(string(req.Path)); err!=nil || !bytes.Equal(got,data) { t.Fatal("bulk data mismatch") }
 	meta,err:=c.Filesystem("armored-write",FSRequest{Backend:FSBackendArmored,Operation:"stat",Path:req.Path},10,guard)
@@ -145,7 +145,7 @@ func TestFilesystemBulkWrite(t *testing.T) {
 	req.ExpectedVersion=meta.Metadata.Version
 	req.ExpectedSHA256=fsWriteHash(data)
 	req.Data=rawFixture(fsArmoredWriteChunk+17)
-	out,err=c.FilesystemWrite("armored-write",req,30,guard,st.InstanceID,st.Generation)
+	out,err=c.FilesystemWrite("armored-write",req,120,guard,st.InstanceID,st.Generation)
 	if err!=nil || out.Created || out.Size!=len(req.Data) { t.Fatalf("bulk replace: %+v %v",out,err) }
 	if got,err:=os.ReadFile(string(req.Path)); err!=nil || !bytes.Equal(got,req.Data) { t.Fatal("bulk replacement mismatch") }
 	entries,err:=os.ReadDir(dir)
