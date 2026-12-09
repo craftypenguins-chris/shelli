@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -100,4 +102,35 @@ func TestManagedRawProbe(t *testing.T) {
 	if err!=nil || before!=after { t.Fatal("raw machine traffic leaked into history") }
 	out,err:=c.ShellExec(name,"printf healthy",5)
 	if err!=nil || out==nil || out.Output!="healthy" { t.Fatal(fmt.Sprintf("normal shell failed after raw probe: %v",err)) }
+}
+
+// Exercise the actual embedded Python source on a disposable local PTY.
+// A malformed header and a silent peer must both restore termios before
+// helper exit. No network or operator session is involved.
+func TestRawHelperRestoresOnFailure(t *testing.T) {
+	if runtime.GOOS!="linux" { t.Skip("Linux PTY helper") }
+	const driver = `
+import os,pty,sys,subprocess,termios,select
+for mode in ("malformed","timeout"):
+ m,s=pty.openpty()
+ old=termios.tcgetattr(s)
+ p=subprocess.Popen([sys.executable,"-I","-S","-u","-c",sys.argv[1],"a"*32,"0","2"],stdin=s,stdout=s,stderr=subprocess.DEVNULL)
+ try:
+  got=b""
+  while len(got)<77:
+   if not select.select([m],[],[],5)[0]: raise AssertionError("READY timeout")
+   got+=os.read(m,77-len(got))
+  assert got[:37]==b"SLR1"+b"a"*32+b"R"
+  if mode=="malformed": assert os.write(m,b"X"*77)==77
+  assert p.wait(timeout=5)!=0
+  assert termios.tcgetattr(s)==old
+ finally:
+  if p.poll() is None:
+   p.kill()
+   p.wait()
+  os.close(m)
+  os.close(s)
+`
+	cmd:=exec.Command("python3","-I","-S","-c",driver,rawProbeHelper)
+	if out,err:=cmd.CombinedOutput(); err!=nil { t.Fatalf("helper restoration fixture: %v %s",err,out) }
 }
