@@ -66,7 +66,7 @@ func TestStreamProtocolRejectsCorruption(t *testing.T) {
 func TestStreamProbeBootstrapFrame(t *testing.T) {
 	id:=strings.Repeat("a",32)
 	guard:=ShellGuard{Context:"cp-craftytools-dev.core.craftypenguins.ca|cp-chris|5015|12345678|12345678-1234-1234-1234-123456789012|pid:[4026531836]|mnt:[4026531832]"}
-	wire:=guardedShellFrame(id,machineHelperCommand(streamProbeHelper,id,MaxStreamProbe,30),guard)
+	wire:=guardedShellFrame(id,streamFailureGate(machineHelperCommand(streamProbeHelper,id,MaxStreamProbe,30,streamEchoMode),id),guard)
 	t.Logf("armored helper bootstrap frame: %d bytes",len(wire))
 	if len(wire)>3500 || strings.Count(wire,"\n")!=1 { t.Fatal("bootstrap exceeds physical line limit") }
 }
