@@ -82,4 +82,29 @@ then read-only mount/MCP and editor integration. Continue Phase 7C metadata
 and Phase 7D patching on validated transport. Do not claim a native POSIX
 filesystem or binary-transparent SSH relay until tested.
 
-T1 implementation status: pending validation. T2–T4 planned only.
+T1 implementation status: committed; full regression pending. T2–T4 planned only.
+
+## Running the T1 diagnostic
+
+    shelli machine raw-probe SESSION --disposable --size 65536 --json
+
+The CLI also accepts the same host/user/context and paired instance/generation
+pins as the private upload probe. Only the size and fixed fixture are accepted;
+JSON returns receipt metadata after independent client verification. The
+explicit --disposable acknowledgement is not proof that the session is
+isolated: use a dedicated test session, never a live production terminal.
+Requires Python 3 standard library (tty, termios, hashlib, struct, signal,
+zlib, base64) in the active context and stty. Only the short hash-verified
+bootstrap and private settings/context commands are constrained to 3500
+bytes. The 65536-byte synthetic packet itself is not a command line.
+The helper restores settings on catchable errors, including SIGALRM,
+SIGTERM, SIGHUP and SIGINT. A malformed stream never triggers a retry or
+fallback. An uncatchable termination or relay exit during a binary send
+can leave bytes in an unexpected shell; T1 permits fixed synthetic fixtures
+only. Arbitrary data, production filesystem mutation and permanent machine
+leases are deliberately deferred until failure containment is designed and
+validated. No filesystem backend has switched to raw transport yet.
+
+Standalone Linux PTY helper check: 0, 256 and 65536 bytes round-tripped
+exactly; termios restored; malformed request restored settings on failure.
+Integrated daemon tests and all remote relay results remain pending.
