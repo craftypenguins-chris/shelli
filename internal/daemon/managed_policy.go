@@ -85,6 +85,7 @@ func (s *Server) refreshManagedLocked(h *sessionHandle,now time.Time) {
 	if reason=="" && m.expiryReason!="" { reason=expiredContext(m,now,false) }
 	if reason!="" && m.expiryReason=="" { s.auditLocked(h,"privilege_expired",reason) }
 	m.expiryReason=reason
+	s.refreshFilesystemGrantLocked(h,now)
 }
 
 func (s *Server) monitorManaged() {
