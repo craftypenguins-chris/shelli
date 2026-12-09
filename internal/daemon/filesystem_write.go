@@ -12,6 +12,13 @@ import (
 )
 
 const MaxFSWriteBytes = 4096
+const MaxFSArmoredWriteBytes = 1024 * 1024
+const fsArmoredWriteChunk = 32 * 1024
+
+func FSWriteLimit(backend string) int {
+	if backend==FSBackendArmored { return MaxFSArmoredWriteBytes }
+	return MaxFSWriteBytes
+}
 const fsWriteChunk = 384
 
 type FSWriteRequest struct {
@@ -42,7 +49,7 @@ func validFSDigest(s string) bool {
 func (r FSWriteRequest) validate() error {
 	if r.Backend!="" && r.Backend!=FSBackendInline && r.Backend!=FSBackendArmored { return fmt.Errorf("UNSUPPORTED_BACKEND") }
 	if err:=(FSRequest{Operation:"stat",Path:r.Path}).validate(); err!=nil { return err }
-	if string(r.Path)=="/" || strings.HasPrefix(path.Base(string(r.Path)),".shelli-stage-") || len(r.Data)>MaxFSWriteBytes { return fmt.Errorf("INVALID_REQUEST: destination or write size") }
+	if string(r.Path)=="/" || strings.HasPrefix(path.Base(string(r.Path)),".shelli-stage-") || len(r.Data)>FSWriteLimit(r.Backend) { return fmt.Errorf("INVALID_REQUEST: destination or write size") }
 	if r.Create {
 		if r.ExpectedVersion!="" || r.ExpectedSHA256!="" { return fmt.Errorf("INVALID_REQUEST: create cannot include replacement expectations") }
 	} else if !validFSDigest(r.ExpectedVersion) || !validFSDigest(r.ExpectedSHA256) { return fmt.Errorf("INVALID_REQUEST: replacement requires expected version and SHA-256") }
@@ -182,8 +189,12 @@ print("OK:"+want,end="")
 // The armored backend can carry one entire existing 4 KiB write in
 // a single packet; the inline physical-frame limit remains unchanged.
 func fsWriteAppendSource(armored bool) string {
-	if armored { return strings.Replace(fsWriteAppend,"len(b)>384","len(b)>4096",1) }
+	if armored { return strings.NewReplacer("len(b)>384","len(b)>32768","s.st_size+len(b)>4096","s.st_size+len(b)>1048576").Replace(fsWriteAppend) }
 	return fsWriteAppend
+}
+
+func fsWriteArmoredCommitSource(create bool) string {
+	return strings.Replace(fsWriteCommitSource(create),"digest(f,4096)","digest(f,1048576)",1)
 }
 
 func fsWriteCommitSource(create bool) string {
