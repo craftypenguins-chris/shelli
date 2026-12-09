@@ -68,6 +68,7 @@ func validChild(kind,parent,child,expected string) bool {
 }
 
 type transitionLease struct {
+	requireWriteGrant bool
 	s *Server
 	h *sessionHandle
 	p *ptyHandle
