@@ -273,3 +273,10 @@ Downloads pin instance/generation/version between independently leased ranges
 and verify full SHA-256 before local no-overwrite publication. Multi-round
 exclusive leases, actual race-safe remote resolution, writes, bulk transports
 and mounts remain future work. Phase 5F full regression passed at 844573a.
+
+## Transport revision (2026-12-09)
+
+The 3500-byte inline frame limit is a practical barrier for growing
+filesystem helpers and bulk operations. See [raw transport plan](RAW-MACHINE-TRANSPORT.md)
+for T1–T4, prioritized before Phase 7C/7D. T1 is a disposable diagnostic
+only; no filesystem APIs migrated, no raw arbitrary-data support yet.
