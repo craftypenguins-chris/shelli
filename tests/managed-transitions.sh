@@ -96,6 +96,8 @@ if ((sudo_mode)); then
   check_task_control "$name"
   source "$root/tests/machine-payload.bash"
   check_machine_payload "$name"
+  source "$root/tests/filesystem.bash"
+  check_filesystem "$name"
 fi
 parent=$("$bin" context "$name")
 if [[ -n $container ]]; then
@@ -109,6 +111,8 @@ if [[ -n $container ]]; then
   check_task_control "$name"
   source "$root/tests/machine-payload.bash"
   check_machine_payload "$name"
+  source "$root/tests/filesystem.bash"
+  check_filesystem "$name"
   "$bin" leave "$name"
   [[ $("$bin" context "$name") == "$parent" ]] || fail "wrong Docker parent restored"
   echo "PASS: Docker entry and exact parent restoration"
