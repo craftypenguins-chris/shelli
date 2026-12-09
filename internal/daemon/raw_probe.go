@@ -37,9 +37,10 @@ func machineHelperCommand(source,id string,size,timeout int,extra ...string) str
 	return cmd+" 2>/dev/null"
 }
 
-// Experimental transport test. It accepts a size, not arbitrary bytes,
-// paths or source. The explicit disposable-session acknowledgement is
-// required because uncatchable helper failure can leave a raw terminal.
+// Guarded transport lease. Diagnostic probes require a disposable session;
+// the explicitly selected filesystem backend accepts only validated read-only
+// operations and daemon-generated, digest-pinned producers. An uncertain
+// armored operation fails closed and stops its owned local launcher.
 func (s *Server) handleRawProbe(req Request) (response Response) {
 	stream:=req.Action=="machine-stream-probe"
 	filesystem:=req.Action=="filesystem-stream-readonly"
@@ -125,7 +126,10 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	safe:=false
 	liveCancelled:=false
 	accepted:=data
-	uncertain:=func(reason string) Response { return Response{Error:"RAW_TRANSPORT_UNCERTAIN: "+reason+"; session quarantined; destroy/recreate disposable session; no retry"} }
+	uncertain:=func(reason string) Response {
+		if filesystem { return Response{Error:"RAW_TRANSPORT_UNCERTAIN: "+reason+"; session quarantined; local launcher stop requested if still running; recreate session; no retry"} }
+		return Response{Error:"RAW_TRANSPORT_UNCERTAIN: "+reason+"; session quarantined; destroy/recreate disposable session; no retry"}
+	}
 	defer func(){
 		if recover()!=nil { safe=false; response=uncertain("internal protocol failure") }
 		s.mu.Lock(); defer s.mu.Unlock()
