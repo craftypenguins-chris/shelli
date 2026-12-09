@@ -145,3 +145,8 @@ Phase 5D full regression passed (17 suites, 143.8s, 0c86e7b). Phase 5E
 adds file history eviction and recovery tests, archive quota refusal, and
 safe/raw CLI rendering with configured file cap in the existing lifecycle
 suite. Full Phase 5E validation pending.
+
+Phase 5E full regression passed (17 suites, 94.6s) after Teleport preflight
+was resolved. Phase 5F extends configuration and lifecycle tests with
+operation admission policy, capacity and audit rotation/failure coverage.
+Full Phase 5F validation pending.
