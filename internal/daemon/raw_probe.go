@@ -18,6 +18,7 @@ type RawProbeResult struct {
 	Backend string `json:"backend"`
 	Operation string `json:"operation,omitempty"`
 	Cancelled bool `json:"cancelled,omitempty"`
+	LiveCancelled bool `json:"live_cancelled,omitempty"`
 }
 
 func rawHelperCommand(id string,size,timeout int) string {
@@ -94,8 +95,15 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	if !s.admitAuditLocked(h,event) { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	h.agentBusy=true; h.privateMode=true
 	l:=transitionLease{s:s,h:h,p:h.pty,name:h.name,deadline:time.Now().Add(time.Duration(req.TimeoutSec)*time.Second)}
+	var record *streamRecord
+	if stream {
+		record=&streamRecord{status:StreamStatus{OperationID:id,Session:h.name,InstanceID:instance,ContextGeneration:generation,Operation:plan.mode,State:"starting",TotalBytes:len(data),StartedAt:time.Now()},token:active.Token,deadline:l.deadline}
+		h.streamRecord=record
+	}
 	s.mu.Unlock()
 	safe:=false
+	liveCancelled:=false
+	accepted:=data
 	uncertain:=func(reason string) Response { return Response{Error:"RAW_TRANSPORT_UNCERTAIN: "+reason+"; session quarantined; destroy/recreate disposable session; no retry"} }
 	defer func(){
 		if recover()!=nil { safe=false; response=uncertain("internal protocol failure") }
@@ -103,12 +111,36 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		h.rawCapture=nil; h.privateFrame=nil; h.agentBusy=false
 		if safe && l.checkLocked()==nil && !s.stopping && !childEnded(m) && m.instance==instance && m.generation==generation && m.token==active.Token && managedPromptReady(h.terminalTail,active.prompt) {
 			h.privateMode=false
+			if record!=nil {
+				record.status.State="failed"
+				if response.Success {
+					record.status.TerminalRestored=true
+					record.status.State="completed"
+					if liveCancelled || plan.cancelAfter>=0 { record.status.State="cancelled" }
+				}
+			}
 			s.auditLocked(h,event,"verified_return")
 		} else {
 			if safe { response=uncertain("context changed at release") }
 			h.agentPoisoned=true
 			m.uncertainReason="raw_transport_uncertain"
 			s.auditLocked(h,event,"uncertain")
+			if record!=nil {
+				record.status.State="uncertain"
+				// Stream probes require a disposable session. Close the owned
+				// launcher, not a remote PID, and never type into the gate.
+				if s.handles[h.name]==h && h.state==StateRunning {
+					record.status.LauncherStopRequested=true
+					if err:=s.stopSessionLocked(h,"stream_transport_uncertain"); err!=nil {
+						s.auditLocked(h,event,"local_stop_metadata_failed")
+					}
+				}
+			}
+		}
+		if record!=nil {
+			finished:=time.Now()
+			record.status.FinishedAt=&finished
+			record.token=""
 		}
 		s.refreshManagedLocked(h,time.Now())
 	}()
@@ -179,13 +211,39 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	if e=wait(1,false); e!=nil { return uncertain("READY: "+e.Error()) }
 	phase:=1
 	if stream {
-		for _,chunk:=range streamChunks(plan.accepted(data)) {
+		limit:=plan.accepted(data)
+		offset:=0
+		for _,chunk:=range streamChunks(limit) {
+			s.mu.Lock()
+			record.status.State="transferring"
+			cancel:=record.status.CancelRequested
+			s.mu.Unlock()
+			if cancel { break }
+			// This packet has been admitted. A concurrent cancel latches
+			// but never interrupts an in-flight packet.
 			if e=send(streamPacket(id,'P',phase,chunk),phase); e!=nil { return uncertain("stream dispatch: "+e.Error()) }
 			phase++
 			if e=wait(phase,false); e!=nil { return uncertain("stream response: "+e.Error()) }
+			offset+=len(chunk)
+			s.mu.Lock()
+			record.status.AcknowledgedBytes=offset
+			record.status.AcknowledgedPackets=phase-1
+			s.mu.Unlock()
 		}
-		digest:=sha256.Sum256(plan.accepted(data))
+		accepted=data[:offset]
+		digest:=sha256.Sum256(accepted)
+		s.mu.Lock()
+		liveCancelled=record.status.CancelRequested
+		record.status.State="closing"
 		kind,_:=plan.closeKinds()
+		if liveCancelled {
+			kind='C'
+			if err:=cap.replaceStreamClose(phase,digest[:]); err!=nil {
+				s.mu.Unlock()
+				return uncertain("invalid cancellation boundary")
+			}
+		}
+		s.mu.Unlock()
 		closePacket=streamPacket(id,kind,phase,digest[:])
 	} else {
 		if e=send(probePacket,phase); e!=nil { return uncertain("PROBE: "+e.Error()) }
@@ -198,9 +256,8 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	out:=cap.finish.result()
 	echo:=append([]byte(nil),cap.echo...)
 	h.rawCapture=nil; h.privateFrame=nil
+	if record!=nil { record.status.State="verifying" }
 	s.mu.Unlock()
-	accepted:=data
-	if stream { accepted=plan.accepted(data) }
 	wantEcho:=accepted
 	if stream && plan.mode==streamHashMode { wantEcho=nil }
 	if out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || out.Output!="" || !bytes.Equal(echo,wantEcho) { return uncertain("invalid final receipt") }
@@ -212,8 +269,8 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	d:=sha256.Sum256(accepted)
 	safe=true
 	op:=""; cancelled:=false
-	if stream { op=plan.mode; cancelled=plan.cancelAfter>=0 }
-	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(accepted),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend,Operation:op,Cancelled:cancelled}}
+	if stream { op=plan.mode; cancelled=plan.cancelAfter>=0 || liveCancelled }
+	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(accepted),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend,Operation:op,Cancelled:cancelled,LiveCancelled:liveCancelled}}
 }
 
 func (c *Client) RawProbe(name string,size,timeout int,guard ShellGuard,instance string,generation int)(RawProbeResult,error) {
@@ -242,9 +299,13 @@ func (c *Client) StreamProbeWithOptions(name string,data []byte,timeout int,guar
 	r,e:=decodeTask[RawProbeResult](c.send(Request{Action:"machine-stream-probe",Name:name,Force:true,Upload:data,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context,ExpectedInstance:instance,ExpectedGeneration:generation,Mode:mode,StreamCancelAfter:cancelAfter}))
 	if e!=nil { return RawProbeResult{},e }
 	accepted:=plan.accepted(data)
+	if r.LiveCancelled {
+		if !r.Cancelled || r.Size<0 || r.Size>len(accepted) || (r.Size!=len(accepted) && r.Size%streamChunk!=0) { return RawProbeResult{},fmt.Errorf("INTEGRITY: invalid live cancellation boundary") }
+		accepted=accepted[:r.Size]
+	}
 	wantEcho:=accepted
 	if mode==streamHashMode { wantEcho=nil }
 	d:=sha256.Sum256(accepted)
-	if r.Backend!="armored-pty-v2" || !r.TerminalRestored || r.Operation!=mode || r.Cancelled!=(cancelAfter!=nil) || r.Size!=len(accepted) || !bytes.Equal(r.Data,wantEcho) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: stream probe response mismatch") }
+	if r.Backend!="armored-pty-v2" || !r.TerminalRestored || r.Operation!=mode || r.Cancelled!=(cancelAfter!=nil || r.LiveCancelled) || r.Size!=len(accepted) || !bytes.Equal(r.Data,wantEcho) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: stream probe response mismatch") }
 	return r,nil
 }
