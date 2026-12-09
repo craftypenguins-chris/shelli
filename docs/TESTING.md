@@ -202,3 +202,5 @@ TestManagedStreamProbe, plus 256 KiB four-packet fixtures in the existing
 local/Teleport/sudo/Docker machine suites. Includes reserved Docker escape
 bytes as payload, exact receipt, terminal restoration and history checks.
 T2A cumulative regression pending.
+
+c47ed32: 17/17 passed (135.6s), T2A all contexts. T2B adds TestStreamPlanBoundaries, TestManagedStreamOptions and TestStreamFailureGateWorkerDeath, tests full gated bootstrap length, and expands all existing stream fixtures with hash and planned cancellation receipts. Local standalone PTY worker-death test passed; cumulative validation pending. Use only disposable sessions. Gate deliberately parks on worker failure; explicit session/process destruction required, no automatic retry.
