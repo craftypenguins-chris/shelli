@@ -64,19 +64,23 @@ p=base64.b64decode(sys.argv[1],validate=True)
 parent,leaf=os.path.split(p)
 stage=b".shelli-stage-"+sys.argv[2].encode("ascii")
 flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
-d=os.open(b"/",flags)
-for part in parent.split(b"/"):
- if part:
-  nd=os.open(part,flags,dir_fd=d)
-  os.close(d)
-  d=nd
+try:
+ d=os.open(b"/",flags)
+ for part in parent.split(b"/"):
+  if part:
+   nd=os.open(part,flags,dir_fd=d)
+   os.close(d)
+   d=nd
+except OSError: fail("PARENT_UNAVAILABLE")
 pin=sys.argv[3]
 if pin!="-" and ident(os.fstat(d))!=pin: fail("PARENT_CHANGED")
 S="/usr/bin/gnustat" if os.access("/usr/bin/gnustat",os.X_OK) else "stat"
 def openstage(mode):
+ before=os.stat(stage,dir_fd=d,follow_symlinks=False)
+ if ident(before)!=sys.argv[4] or not private(before): fail("STAGE_CHANGED")
  f=os.open(stage,mode|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
  s=os.fstat(f)
- if ident(s)!=sys.argv[4] or not private(s): fail("STAGE_CHANGED")
+ if signature(s)!=signature(before): fail("STAGE_CHANGED")
  return f
 def samepath(name,s):
  return signature(os.stat(name,dir_fd=d,follow_symlinks=False))==signature(s)
