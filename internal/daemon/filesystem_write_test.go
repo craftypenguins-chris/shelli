@@ -34,7 +34,8 @@ func TestFilesystemWriteFrames(t *testing.T) {
 	for name,producer:=range map[string]string{
 		"stage":fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-","replace")...),
 		"append":fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pin,pin,base64.StdEncoding.EncodeToString(make([]byte,fsWriteChunk)),"4096")...),
-		"commit":fsWriteProducer(fsWriteCommit,fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","replace",id+":1234:31:",r.ExpectedVersion,r.ExpectedSHA256)...),
+		"replace":fsWriteProducer(fsWriteCommitSource(false),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","replace",id+":1234:31:",r.ExpectedVersion,r.ExpectedSHA256)...),
+		"create":fsWriteProducer(fsWriteCommitSource(true),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","create",id+":1234:31:","","")...),
 		"cleanup":fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pin,pin)...),
 	} {
 		wire:=guardedShellFrame(id,machineCommand(id,producer),guard)
@@ -77,7 +78,7 @@ func TestFilesystemWriteHelper(t *testing.T) {
 	}
 	prefix:=strings.Repeat("b",32)+":1:"+strconv.Itoa(len(r.Path))+":"
 	commit:=func(pp,sp,mode,version,oldhash string)string{
-		return run(fsWriteCommit,pp,sp,fsWriteHash(r.Data),strconv.Itoa(len(r.Data)),mode,prefix,version,oldhash)
+		return run(fsWriteCommitSource(mode=="create"),pp,sp,fsWriteHash(r.Data),strconv.Itoa(len(r.Data)),mode,prefix,version,oldhash)
 	}
 	pp,sp:=stage("create")
 	appendData(pp,sp)
