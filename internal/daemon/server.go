@@ -49,6 +49,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	rawCapture *rawProbeCapture
 	historyFailed bool
 	stopRequested bool
 	transportLost bool
@@ -428,6 +429,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleTask(req)
 	case "machine-probe":
 		resp = s.handleMachineProbe(req)
+	case "machine-raw-probe":
+		resp = s.handleRawProbe(req)
 	case "machine-upload-probe":
 		resp = s.handleUploadProbe(req)
 	case "filesystem-readonly":
@@ -757,8 +760,17 @@ func (s *Server) captureOutput(name string, h *sessionHandle, done <-chan struct
 					// Check the deadline before accepting a newly arrived prompt.
 					s.refreshReadinessLocked(h,time.Now())
 					if h.privateMode {
-						h.observePrivate(data)
-						s.observeManagedOutput(h,data)
+						if h.rawCapture!=nil {
+							// Binary protocol bytes must never be interpreted as
+							// shell prompts, child-exit markers or history.
+							if tail:=h.rawCapture.feed(data); len(tail)>0 {
+								h.observeTerminalTail(tail)
+								s.observeManagedOutput(h,tail)
+							}
+						} else {
+							h.observePrivate(data)
+							s.observeManagedOutput(h,data)
+						}
 					} else {
 						h.observeFrames(data)
 						s.observeManagedOutput(h,data)
