@@ -187,6 +187,12 @@ func (s *Server) handleTransition(req Request) Response {
 	if !leaving && kind=="sudo" && current.UID=="0" {
 		s.mu.Unlock(); return Response{Error:"already root in current context"}
 	}
+	if !leaving {
+		p:=s.operationPolicy(); reason:=""
+		if (kind=="sudo" && p.DenySudo) || (kind=="docker" && p.DenyDocker) { reason="transition_denied" } else if len(m.stack)>p.MaxContextDepth { reason="context_depth" } else if req.TimeoutSec>p.MaxExecSeconds { reason="transition_deadline_exceeds_ceiling" } else if kind!="shell" && (ttl>time.Duration(p.MaxPrivilegeTTLSeconds)*time.Second || idle>time.Duration(p.MaxPrivilegeIdleSeconds)*time.Second) { reason="privilege_duration_exceeds_ceiling" } else if !s.activeOperationCapacityLocked() { reason="operation_capacity" }
+		if reason!="" { resp:=s.denyPolicyLocked(h,reason); s.mu.Unlock(); return resp }
+		if !s.admitAuditLocked(h,"context_enter") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
+	}
 	h.agentBusy=true
 	if !leaving { touchContexts(m,time.Now()) }
 	if leaving { s.auditLocked(h,"context_transition","requested_leave") } else { s.auditLocked(h,"context_transition","requested_"+kind) }
