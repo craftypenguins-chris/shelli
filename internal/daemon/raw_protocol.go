@@ -49,6 +49,9 @@ func rawFixture(n int) []byte {
 // terminal markers, control bytes and prompt lookalikes are just data.
 // All fields are protected by Server.mu, as for ordinary frame capture.
 type rawProbeCapture struct {
+	stream bool
+	expected []streamExpected
+	matched int
 	id string
 	size int
 	pending []byte
@@ -68,7 +71,7 @@ func newRawProbeCapture(id string,size int) *rawProbeCapture {
 // No resync on malformed packets; the caller must quarantine.
 func (r *rawProbeCapture) feed(data []byte) []byte {
 	if r.err!=nil { return nil }
-	if r.count==3 {
+	if r.count==r.finalCount() {
 		r.finish.feed(data)
 		return data
 	}
@@ -93,6 +96,14 @@ func (r *rawProbeCapture) feed(data []byte) []byte {
 		r.begun=true
 		r.finish.started=true
 		r.pending=r.pending[i+len(marker):]
+	}
+	if r.stream {
+		r.consumeStream()
+		if r.err!=nil || r.count<r.finalCount() { return nil }
+		tail:=r.pending
+		r.pending=nil
+		r.finish.feed(tail)
+		return tail
 	}
 	for r.count<3 {
 		if len(r.pending)<rawHeaderSize { return nil }
