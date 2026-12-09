@@ -136,3 +136,7 @@ T3B adds `--backend armored-pty-v2` to `fs write` with the existing exact contex
 T4B2 uses one persistent armored download RPC after the initial stat when `fs download --backend armored-pty-v2` is selected. Same 1 MiB cap, 60 KiB read ranges, version and final checksum checks, no local overwrite. Known conflict returns no partial data; uncertain transport is fail-stop, not automatic fallback. Inline remains default.
 
 Armored download and upload now send one chunk per socket message and wait for acknowledgement before the next chunk. The final message is a receipt with no file bytes. The 1 MiB ceiling is unchanged.
+
+## Bulk channel
+
+`shelli bulk download` and `shelli bulk upload` copy a large file with `scp` or `tsh scp` as the normal login. They do not use a guarded session, so a sudo shell or a container on that session does not change the file owner. The file is published only after the checksum matches. There is no separate size ceiling. See [0008-separate-bulk-channel.md](adr/0008-separate-bulk-channel.md).
