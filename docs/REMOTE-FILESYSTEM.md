@@ -126,3 +126,5 @@ Read-only API behavior and limits are unchanged. Phase 7B validation pending.
 ## T3A experimental armored read-only backend
 
 Use `shelli fs read SESSION PATH --backend armored-pty-v2 --json` (also capabilities, stat, ls, checksum and download). Without the flag, inline-gnu remains the default. The explicit backend uses the same validated GNU producers and metadata versions, delivered in a digest-pinned armored request. No client code is accepted. No automatic fallback; transport uncertainty stops the local launcher and quarantines the session. Read limits and path-race limitations are unchanged, and writes remain inline with explicit grants. See RAW-MACHINE-TRANSPORT.md. Validation pending.
+
+T3B adds `--backend armored-pty-v2` to `fs write` with the existing exact context pins and write grant requirements; inline remains default. Limits and metadata restrictions are unchanged. See FILESYSTEM-WRITES.md and RAW-MACHINE-TRANSPORT.md. Validation pending.
