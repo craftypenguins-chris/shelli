@@ -188,3 +188,10 @@ exercise raw-probe 0/256/65536 bytes in local/Teleport/sudo/Docker contexts,
 with context, terminal restoration, digest and transcript assertions.
 Explicit --disposable acknowledgement is required; no production targets.
 Full regression and Phase 7B corrected write validation pending.
+
+T1/7B run da02c9d: 16 passed, one failed, 114.9s. The privileged suite
+passed sudo raw diagnostics and staged writes, then failed the Docker
+256-byte raw ECHO header. Managed Docker exec now reserves an explicit
+eight-byte Ctrl-^ detach sequence, and raw probe packets are preflighted
+against it without removing any byte values from the fixture. Full
+regression pending. See RAW-MACHINE-TRANSPORT.md for limitations.
