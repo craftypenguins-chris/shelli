@@ -17,10 +17,11 @@ import (
 var fsCmd=&cobra.Command{Use:"fs",Short:"Verified remote filesystem operations (writes require explicit grants)"}
 var fsTimeout int
 var fsHost,fsUser,fsContext,fsInstance,fsVersion string
+var fsBackend string
 var fsGeneration int
 
 func filesystemRequest(op,path string) daemon.FSRequest {
-	return daemon.FSRequest{Operation:op,Path:[]byte(path),ExpectedInstance:fsInstance,ExpectedGeneration:fsGeneration,ExpectedVersion:fsVersion}
+	return daemon.FSRequest{Backend:fsBackend,Operation:op,Path:[]byte(path),ExpectedInstance:fsInstance,ExpectedGeneration:fsGeneration,ExpectedVersion:fsVersion}
 }
 
 func safeFSName(data []byte) string {
@@ -75,6 +76,7 @@ func newFSCommand(op string)*cobra.Command {
 		return nil
 	}}
 	c.Flags().BoolVar(&jsonOutput,"json",false,"Return structured metadata and base64 byte fields")
+	c.Flags().StringVar(&fsBackend,"backend",daemon.FSBackendInline,"Explicit read-only backend: inline-gnu or armored-pty-v2 (fail-stop on transport uncertainty)")
 	if op=="read" {
 		c.Flags().BoolVar(&raw,"raw",false,"Emit exact binary bytes; redirect to a file")
 		c.Flags().Int64Var(&offset,"offset",0,"Byte offset")
@@ -165,5 +167,6 @@ func init(){
 			return nil
 		}}
 	d.Flags().BoolVar(&downloadJSON,"json",false,"Return verified download metadata")
+	d.Flags().StringVar(&fsBackend,"backend",daemon.FSBackendInline,"Explicit read-only backend: inline-gnu or armored-pty-v2 (fail-stop on transport uncertainty)")
 	fsCmd.AddCommand(d)
 }
