@@ -127,6 +127,7 @@ func (s *Server) writePrivateLine(l transitionLease,f *frameCapture,wire string)
 		if s.stopping || h.managed==nil || childEnded(h.managed) || !h.privateMode || h.privateFrame!=f || f.started || f.done {
 			return 0,fmt.Errorf("private dispatch context lost")
 		}
+		if l.requireWriteGrant && (!s.operationPolicy().AllowFilesystemWrites || !filesystemGrantActive(h,time.Now())) { return 0,fmt.Errorf("filesystem write authorization lost") }
 		return writePrivateChunk(l.p.File(),data)
 	})
 }
