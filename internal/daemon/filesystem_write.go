@@ -15,6 +15,7 @@ const MaxFSWriteBytes = 4096
 const fsWriteChunk = 384
 
 type FSWriteRequest struct {
+	Backend string `json:"backend,omitempty"`
 	Path []byte `json:"path_base64"`
 	Data []byte `json:"data_base64"`
 	Create bool `json:"create"`
@@ -23,6 +24,7 @@ type FSWriteRequest struct {
 }
 
 type FSWriteResult struct {
+	Backend string `json:"backend,omitempty"`
 	OperationID string `json:"operation_id"`
 	InstanceID string `json:"instance_id"`
 	ContextGeneration int `json:"context_generation"`
@@ -38,6 +40,7 @@ func validFSDigest(s string) bool {
 }
 
 func (r FSWriteRequest) validate() error {
+	if r.Backend!="" && r.Backend!=FSBackendInline && r.Backend!=FSBackendArmored { return fmt.Errorf("UNSUPPORTED_BACKEND") }
 	if err:=(FSRequest{Operation:"stat",Path:r.Path}).validate(); err!=nil { return err }
 	if string(r.Path)=="/" || strings.HasPrefix(path.Base(string(r.Path)),".shelli-stage-") || len(r.Data)>MaxFSWriteBytes { return fmt.Errorf("INVALID_REQUEST: destination or write size") }
 	if r.Create {
@@ -175,6 +178,13 @@ except OSError:
  sys.exit(0)
 print("OK:"+want,end="")
 `
+
+// The armored backend can carry one entire existing 4 KiB write in
+// a single packet; the inline physical-frame limit remains unchanged.
+func fsWriteAppendSource(armored bool) string {
+	if armored { return strings.Replace(fsWriteAppend,"len(b)>384","len(b)>4096",1) }
+	return fsWriteAppend
+}
 
 func fsWriteCommitSource(create bool) string {
 	if create { return fsWriteCommit+fsWritePublishCreate }
