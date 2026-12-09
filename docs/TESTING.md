@@ -160,3 +160,9 @@ Phase 6 full regression passed (17 suites, 113.6s, 4c2d954). Phase 7A
 extends machine fixtures with private outbound binary round trips, and
 lifecycle tests with temporary filesystem write grants. Full validation
 pending.
+
+Phase 7A first run (d43ea27): 16 passed, privileged-transitions failed
+at sudo upload-probe, all Go/race/local/ordinary Teleport suites passed.
+Private command dispatch now handles partial nonblocking writes under
+one deadline; deterministic dispatch tests cover backpressure, partial
+fatal writes and no replay. Full regression pending.
