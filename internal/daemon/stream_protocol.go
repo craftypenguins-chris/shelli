@@ -35,17 +35,18 @@ type streamExpected struct {
 	kind byte
 	seq int
 	data []byte
+	wire []byte
 }
 
 func newStreamCapture(id string,data []byte) *rawProbeCapture {
 	r:=newRawProbeCapture(id,len(data))
 	r.stream=true
-	r.expected=append(r.expected,streamExpected{'R',0,nil})
+	r.expected=append(r.expected,streamExpected{'R',0,nil,streamPacket(id,'R',0,nil)})
 	for i,chunk:=range streamChunks(data) {
-		r.expected=append(r.expected,streamExpected{'D',i+1,chunk})
+		r.expected=append(r.expected,streamExpected{'D',i+1,chunk,streamPacket(id,'D',i+1,chunk)})
 	}
 	d:=sha256.Sum256(data)
-	r.expected=append(r.expected,streamExpected{'A',len(r.expected),d[:]})
+	r.expected=append(r.expected,streamExpected{'A',len(r.expected),d[:],streamPacket(id,'A',len(r.expected),d[:])})
 	return r
 }
 
@@ -59,7 +60,7 @@ func (r *rawProbeCapture) finalCount() int {
 func (r *rawProbeCapture) consumeStream() {
 	for r.count<len(r.expected) {
 		e:=r.expected[r.count]
-		want:=streamPacket(r.id,e.kind,e.seq,e.data)
+		want:=e.wire[r.matched:]
 		// Check even partial data immediately, without scanning for a
 		// new header or accepting any noncanonical encoding.
 		n:=min(len(r.pending),len(want))
@@ -68,13 +69,15 @@ func (r *rawProbeCapture) consumeStream() {
 			r.pending=nil
 			return
 		}
-		if len(r.pending)<len(want) { return }
+		r.pending=r.pending[n:]
+		r.matched+=n
+		if r.matched<len(e.wire) { return }
 		if e.kind=='D' {
 			// The exact canonical response bytes match the independently
 			// constructed packet, so the echoed bytes and digest match.
 			r.echo=append(r.echo,e.data...)
 		}
-		r.pending=r.pending[len(want):]
+		r.matched=0
 		r.count++
 	}
 }
