@@ -103,6 +103,8 @@ source "$root/tests/task-control.bash"
 check_task_control task-a
 source "$root/tests/machine-payload.bash"
 check_machine_payload task-a
+source "$root/tests/filesystem.bash"
+check_filesystem task-a
 pending=$("$bin" exec task-a --shell --detach 'sleep 30')
 "$bin" daemon restart --force
 status=$("$bin" task status "$pending" --json)
