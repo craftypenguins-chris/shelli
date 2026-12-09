@@ -35,7 +35,7 @@ func (r *rawProbeCapture) consumeFilesystemPacket() bool {
 	if len(r.pending)<streamHeaderSize { return false }
 	size,err:=strconv.ParseUint(string(r.pending[45:53]),16,32)
 	limit:=uint64(MaxMachinePayload)
-	if r.transaction { limit=1024 }
+	if r.transaction && !r.download { limit=1024 }
 	if err!=nil || size>limit || fmt.Sprintf("%08x",size)!=string(r.pending[45:53]) { return bad() }
 	end:=streamHeaderSize+base64.RawURLEncoding.EncodedLen(int(size))
 	if len(r.pending)<end { return false }
