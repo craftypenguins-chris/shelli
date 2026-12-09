@@ -607,3 +607,5 @@ For bugs or feature requests, open an issue first to discuss.
 Reusable guarded sessions: see [Connection profiles](docs/CONNECTION-PROFILES.md) for `shelli create SESSION --profile NAME`.
 
 Daemon configuration and diagnostics: see [Daemon configuration](docs/DAEMON-CONFIGURATION.md) for `shelli daemon doctor` and explicit configuration changes.
+
+Read-only remote files through guarded sessions: [Filesystem commands](docs/REMOTE-FILESYSTEM.md).
