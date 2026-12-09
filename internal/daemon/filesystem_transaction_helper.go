@@ -43,26 +43,35 @@ try:
  raw=recv(read(117),b"P",1,size)
  if hashlib.sha256(raw).hexdigest()!=pin: raise ValueError()
  plan=json.loads(raw)
- if set(plan)!={"S","W","C","D"}: raise ValueError()
+ if set(plan)!={"S","W","C","D","H"}: raise ValueError()
+ total=int(plan["C"][8]); off=0; idx=0
+ if not 0<=total<=1048576 or len(plan["H"])!=(total+32767)//32768: raise ValueError()
  digest=hashlib.sha256(raw)
  send(b"H",1,hashlib.sha256(raw).digest())
  env=os.environ.copy()
  env["LC_ALL"]="C"
  state="initial"
  pins=None
- for q in range(2,7):
+ for q in range(2,38):
   h=read(117)
   if h[:37]==magic+b"Q":
    if state not in ("initial","done") or recv(h,b"Q",q,32)!=digest.digest(): raise ValueError()
    send(b"A",q,digest.digest())
    ok=True
    break
-  op=recv(h,b"P",q,1).decode("ascii")
-  if op not in {"initial":"S","staged":"WCD","appended":"CD","rejected":"D","done":""}[state]: raise ValueError()
+  n=int(h[45:53],16)
+  if not 1<=n<=32769: raise ValueError()
+  msg=recv(h,b"P",q,n); op=msg[:1].decode("ascii")
+  if op not in {"initial":"S","staged":"WCD","appended":"WCD","rejected":"D","done":""}[state]: raise ValueError()
+  if op=="W":
+   b=msg[1:]
+   if not 0<len(b)==min(32768,total-off) or hashlib.sha256(b).hexdigest()!=plan["H"][idx]: raise ValueError()
+  elif n!=1 or op=="C" and off!=total: raise ValueError()
   argv=plan[op][:]
   if op!="S":
    if pins is None or argv[5:7]!=["-","-"]: raise ValueError()
    argv[5:7]=pins
+  if op=="W": argv[7:9]=[base64.b64encode(b).decode("ascii"),str(off)]
   p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,start_new_session=True)
   result=p.stdout.read(1025)
   if len(result)>1024: raise ValueError()
@@ -75,7 +84,9 @@ try:
     pins=[x.decode("ascii") for x in m.groups()]
     state="staged"
    else: state="done"
-  elif op=="W": state="appended" if result==b"OK" else "rejected"
+  elif op=="W":
+   state="appended" if result==b"OK" else "rejected"
+   if state=="appended": off+=len(b); idx+=1
   elif op=="C": state="rejected" if result.startswith(b"ERR:") else "done"
   else: state="done"
   digest.update(hashlib.sha256(result).digest())
