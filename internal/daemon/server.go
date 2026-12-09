@@ -332,6 +332,8 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	Upload []byte `json:"upload_base64,omitempty"`
+	ExpectedGeneration int `json:"expected_generation,omitempty"`
 	FS *FSRequest `json:"fs,omitempty"`
 	ProfileName string `json:"profile_name,omitempty"`
 	Profile *ConnectionProfile `json:"profile,omitempty"`
@@ -424,6 +426,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleTask(req)
 	case "machine-probe":
 		resp = s.handleMachineProbe(req)
+	case "machine-upload-probe":
+		resp = s.handleUploadProbe(req)
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
 	case "task-cancel", "task-input":
