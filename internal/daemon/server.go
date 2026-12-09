@@ -49,6 +49,7 @@ type SessionInfo struct {
 }
 
 type sessionHandle struct {
+	streamRecord *streamRecord
 	rawCapture *rawProbeCapture
 	historyFailed bool
 	stopRequested bool
@@ -334,6 +335,7 @@ func (s *Server) shutdown() {
 }
 
 type Request struct {
+	StreamOperationID string `json:"stream_operation_id,omitempty"`
 	StreamCancelAfter *int `json:"stream_cancel_after,omitempty"`
 	WriteFS *FSWriteRequest `json:"write_fs,omitempty"`
 	Upload []byte `json:"upload_base64,omitempty"`
@@ -430,6 +432,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleTask(req)
 	case "machine-probe":
 		resp = s.handleMachineProbe(req)
+	case "machine-stream-status", "machine-stream-cancel":
+		resp = s.handleStreamControl(req)
 	case "machine-raw-probe", "machine-stream-probe":
 		resp = s.handleRawProbe(req)
 	case "machine-upload-probe":
