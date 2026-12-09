@@ -19,16 +19,14 @@ func privateTestDir(t *testing.T) string {
 	return dir
 }
 
-func setupTestServer(t *testing.T) (*Client, func()) {
+func setupTestServer(t *testing.T, extra ...ServerOption) (*Client, func()) {
 	t.Helper()
 
 	tmpDir := privateTestDir(t)
 
 	storage := NewMemoryStorage(1024 * 1024)
-	srv, err := NewServer(
-		WithStorage(storage),
-		WithSocketDir(tmpDir),
-	)
+	opts:=append([]ServerOption{WithStorage(storage),WithSocketDir(tmpDir)},extra...)
+	srv, err := NewServer(opts...)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
