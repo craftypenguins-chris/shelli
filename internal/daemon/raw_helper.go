@@ -28,7 +28,7 @@ def recv(k,q,n):
  return b
 if not (0<=size<=65536 and os.isatty(0) and os.isatty(1)): sys.exit(2)
 old=termios.tcgetattr(0)
-signal.signal(signal.SIGALRM,expire)
+for sig in (signal.SIGALRM,signal.SIGTERM,signal.SIGHUP,signal.SIGINT): signal.signal(sig,expire)
 signal.alarm(int(sys.argv[3]))
 ok=False
 try:
