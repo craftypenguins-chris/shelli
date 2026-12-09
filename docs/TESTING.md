@@ -166,3 +166,10 @@ at sudo upload-probe, all Go/race/local/ordinary Teleport suites passed.
 Private command dispatch now handles partial nonblocking writes under
 one deadline; deterministic dispatch tests cover backpressure, partial
 fatal writes and no replay. Full regression pending.
+
+Phase 7A full regression passed (0b41199, 17/17, 112.9s). Phase 7B adds
+write helper and physical frame tests, plus explicitly enabled isolated
+write fixtures in local/remote managed tasks and privileged transitions.
+Python 3 is required in those contexts. Only disposable temporary directory
+fixtures are modified; no operator configuration is changed. Full regression
+pending.
