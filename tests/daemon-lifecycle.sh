@@ -127,4 +127,29 @@ expect_denied "$bin" exec policy-b --shell --timeout 5 'printf MUST_NOT_RUN'
 "$bin" daemon status --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["audit_required"] and not r.get("audit_failed",False); assert r["configuration"]["settings"]["policy"]["max_sessions"]==2'
 "$bin" kill policy-a
 "$bin" kill policy-b
-echo "PASS: isolated daemon lifecycle, retention, rendering, policy admission and audit"
+"$bin" daemon stop
+printf '{"audit_required":true,"policy":{"allow_filesystem_writes":true}}\n' > "$SHELLI_DAEMON_CONFIG"
+"$bin" create grant-test --guarded --expect-host "$(hostname)" --expect-user "$(id -un)"
+"$bin" context grant-test --wait-ready --bind --timeout 10 >/dev/null
+"$bin" machine probe grant-test --size 0 >/dev/null
+get_pins() {
+  mapfile -t pins < <("$bin" context grant-test --json | python3 -c 'import sys,json; r=json.load(sys.stdin); print(r["instance_id"]); print(r["generation"]); print(r["token"])')
+  [[ ${#pins[@]} == 3 ]]
+  pin_args=(--expect-instance "${pins[0]}" --expect-generation "${pins[1]}" --expect-context "${pins[2]}")
+}
+get_pins
+"$bin" fs grant-write grant-test "${pin_args[@]}" --json | python3 -c 'import sys,json; r=json.load(sys.stdin); assert r["filesystem_write_granted"] and r["filesystem_write_grant_until"]'
+if "$bin" fs grant-write grant-test "${pin_args[@]}"; then echo "FAIL: renewed active grant"; exit 1; fi
+"$bin" fs revoke-write grant-test "${pin_args[@]}" --json | python3 -c 'import sys,json; assert not json.load(sys.stdin)["filesystem_write_granted"]'
+"$bin" fs grant-write grant-test "${pin_args[@]}"
+"$bin" enter grant-test --shell --timeout 5
+"$bin" context grant-test --json | python3 -c 'import sys,json; assert not json.load(sys.stdin)["filesystem_write_granted"]'
+if "$bin" fs grant-write grant-test "${pin_args[@]}"; then echo "FAIL: accepted stale grant pin"; exit 1; fi
+"$bin" leave grant-test --timeout 5
+"$bin" machine probe grant-test --size 0 >/dev/null
+get_pins
+"$bin" fs grant-write grant-test "${pin_args[@]}" --ttl 1
+sleep 1.2
+"$bin" context grant-test --json | python3 -c 'import sys,json; assert not json.load(sys.stdin)["filesystem_write_granted"]'
+"$bin" kill grant-test
+echo "PASS: isolated daemon lifecycle, policy, audit and context-pinned write grants"
