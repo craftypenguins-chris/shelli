@@ -39,14 +39,21 @@ type streamExpected struct {
 }
 
 func newStreamCapture(id string,data []byte) *rawProbeCapture {
-	r:=newRawProbeCapture(id,len(data))
+	return newPlannedStreamCapture(id,data,streamPlan{mode:streamEchoMode,cancelAfter:-1})
+}
+
+func newPlannedStreamCapture(id string,data []byte,plan streamPlan) *rawProbeCapture {
+	accepted:=plan.accepted(data)
+	r:=newRawProbeCapture(id,len(accepted))
 	r.stream=true
 	r.expected=append(r.expected,streamExpected{'R',0,nil,streamPacket(id,'R',0,nil)})
-	for i,chunk:=range streamChunks(data) {
-		r.expected=append(r.expected,streamExpected{'D',i+1,chunk,streamPacket(id,'D',i+1,chunk)})
+	for i,chunk:=range streamChunks(accepted) {
+		kind,payload:=plan.response(chunk)
+		r.expected=append(r.expected,streamExpected{kind,i+1,payload,streamPacket(id,kind,i+1,payload)})
 	}
-	d:=sha256.Sum256(data)
-	r.expected=append(r.expected,streamExpected{'A',len(r.expected),d[:],streamPacket(id,'A',len(r.expected),d[:])})
+	d:=sha256.Sum256(accepted)
+	_,kind:=plan.closeKinds()
+	r.expected=append(r.expected,streamExpected{kind,len(r.expected),d[:],streamPacket(id,kind,len(r.expected),d[:])})
 	return r
 }
 
