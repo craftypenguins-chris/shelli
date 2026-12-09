@@ -191,3 +191,6 @@ At da02c9d the targeted filesystem tests and local/Teleport/sudo staged
 write integration passed. Docker staged writes were not reached because
 T1 raw diagnostics failed earlier in the privileged Docker context.
 Full validation is still pending; see [raw transport](RAW-MACHINE-TRANSPORT.md).
+
+Phase 7B fully validated at 80f91d4 (17/17 suites, 134.3s, 2026-12-09).
+The inline write API remains unchanged while the T2 armored helper is validated.
