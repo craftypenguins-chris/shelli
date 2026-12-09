@@ -12,6 +12,7 @@ remote helper file, or implicit privilege escalation is used.
     shelli fs read SESSION /etc/os-release --offset 0 --length 4096
     shelli fs checksum SESSION /etc/os-release
     shelli fs download SESSION /etc/os-release ./os-release
+    shelli fs patch SESSION /etc/motd --from motd.diff --expect-version VERSION
 
 These require a bound guarded session. They work through the current
 authorized user, sudo or Docker context, not a separate SFTP identity.

@@ -2,7 +2,7 @@
 id: 3892d5a6-8f0c-40c6-9fbe-10229880b743
 title: "Patch remote files"
 type: issue
-status: ready-for-agent
+status: done
 blocked_by:
   - 03-safer-writes.md
 parent: issues/remote-files/spec.md
@@ -21,3 +21,5 @@ An agent can apply a diff to a remote file only when the file is still the versi
 - [ ] Tests use a disposable directory
 
 ## Comments
+
+`shelli fs patch` reads the remote file, refuses the diff when `--expect-version` is not the current version, and publishes a matching diff through the existing replacement write. A mismatched hunk is refused before any write. The session test uses a disposable directory. Daemon package tests for the diff and the version check passed.
