@@ -2,7 +2,7 @@
 id: aa30da63-f962-4840-9c86-0fa940fbf644
 title: "Remote files for a guarded session"
 type: spec
-status: ready-for-agent
+status: done
 blocked_by: []
 date: 2026-12-09
 labels: []
@@ -14,6 +14,8 @@ An agent on one machine can read and change files on another through a guarded s
 
 ## Out of scope
 
-A second transfer channel, a filesystem mount, and MCP tools are later tickets. They are not part of the first slice.
+A second transfer channel for gigabyte files was decided and is not built. The read-only mount and the MCP file tools were later tickets and are done.
 
 ## Comments
+
+All seven child tickets are done. Small files stream, replace, and patch through the guarded session, with MCP tools and a read-only mount. The 1 MiB armored ceiling remains. Gigabyte transfers still need a separate bulk channel.
