@@ -13,6 +13,7 @@ remote helper file, or implicit privilege escalation is used.
     shelli fs checksum SESSION /etc/os-release
     shelli fs download SESSION /etc/os-release ./os-release
     shelli fs patch SESSION /etc/motd --from motd.diff --expect-version VERSION
+    shelli mount SESSION /remote/dir /local/mnt --expect-instance ID --expect-generation N --expect-context TOKEN
 
 These require a bound guarded session. They work through the current
 authorized user, sudo or Docker context, not a separate SFTP identity.

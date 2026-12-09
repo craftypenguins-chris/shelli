@@ -2,7 +2,7 @@
 id: ebf49642-e99c-47d2-a92b-74fde0ef52d5
 title: "Read-only remote mount"
 type: issue
-status: ready-for-agent
+status: done
 blocked_by:
   - 04-patch-files.md
 parent: issues/remote-files/spec.md
@@ -21,3 +21,5 @@ A prototype mount exposes one remote directory as local files, read only, pinned
 - [ ] The mount is read only
 
 ## Comments
+
+`shelli mount` serves one remote directory through Linux FUSE, read only, pinned to the session instance, generation, and context token. Reads use the existing inline filesystem API. When the context changes, later reads fail and the mount stays in place, so the directory underneath is not exposed. A disposable-directory test covered a matching read, a rejected write, and a failed read after entering another shell.
