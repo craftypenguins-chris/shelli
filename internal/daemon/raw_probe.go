@@ -16,20 +16,24 @@ type RawProbeResult struct {
 	MachineResult
 	TerminalRestored bool `json:"terminal_restored"`
 	Backend string `json:"backend"`
+	Operation string `json:"operation,omitempty"`
+	Cancelled bool `json:"cancelled,omitempty"`
 }
 
 func rawHelperCommand(id string,size,timeout int) string {
 	return machineHelperCommand(rawProbeHelper,id,size,timeout)
 }
 
-func machineHelperCommand(source,id string,size,timeout int) string {
+func machineHelperCommand(source,id string,size,timeout int,extra ...string) string {
 	var buf bytes.Buffer
 	z,_:=zlib.NewWriterLevel(&buf,zlib.BestCompression)
 	_,_=z.Write([]byte(source))
 	_ = z.Close()
 	d:=sha256.Sum256([]byte(source))
 	code:="import zlib,base64,hashlib;s=zlib.decompress(base64.b64decode('"+base64.StdEncoding.EncodeToString(buf.Bytes())+"'));assert hashlib.sha256(s).hexdigest()=='"+hex.EncodeToString(d[:])+"';exec(s)"
-	return "command python3 -I -S -u -c "+bashQuote(code)+" "+bashQuote(id)+" "+strconv.Itoa(size)+" "+strconv.Itoa(timeout)+" 2>/dev/null"
+	cmd:="command python3 -I -S -u -c "+bashQuote(code)+" "+bashQuote(id)+" "+strconv.Itoa(size)+" "+strconv.Itoa(timeout)
+	for _,arg:=range extra { cmd+=" "+bashQuote(arg) }
+	return cmd+" 2>/dev/null"
 }
 
 // Experimental transport test. It accepts a size, not arbitrary bytes,
@@ -46,6 +50,12 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
 	var probePacket,closePacket []byte
 	data:=req.Upload
+	plan:=streamPlan{mode:streamEchoMode,cancelAfter:-1}
+	if stream {
+		if req.Mode!="" { plan.mode=req.Mode }
+		if req.StreamCancelAfter!=nil { plan.cancelAfter=*req.StreamCancelAfter; if plan.cancelAfter<0 { return Response{Error:"INVALID_REQUEST: negative cancellation boundary"} } }
+		if err:=plan.validate(len(data)); err!=nil { return Response{Error:err.Error()} }
+	} else if req.StreamCancelAfter!=nil || req.Mode!="" { return Response{Error:"INVALID_REQUEST: stream options on raw probe"} }
 	backend,event,source:="armored-pty-v2","stream_probe",streamProbeHelper
 	if !stream {
 		backend,event,source="raw-pty-v1","raw_probe",rawProbeHelper
@@ -72,7 +82,9 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 		s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH"}
 	}
 	guard:=ShellGuard{Context:active.Token}
-	wire:=guardedShellFrame(id,machineHelperCommand(source,id,len(data),req.TimeoutSec),guard)
+	worker:=machineHelperCommand(source,id,len(data),req.TimeoutSec)
+	if stream { worker=streamFailureGate(machineHelperCommand(source,id,len(data),req.TimeoutSec,plan.mode),id) }
+	wire:=guardedShellFrame(id,worker,guard)
 	if len(wire)>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: raw bootstrap exceeds physical command limit"} }
 	count:=0
 	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
@@ -128,7 +140,7 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	}
 	if len(before.Data)==0 || len(before.Data)>1024 { return uncertain("invalid terminal settings") }
 	cap:=newRawProbeCapture(id,len(data))
-	if stream { cap=newStreamCapture(id,data) }
+	if stream { cap=newPlannedStreamCapture(id,data,plan) }
 	s.mu.Lock()
 	if l.checkLocked()!=nil || s.stopping || childEnded(m) || expiredContext(m,time.Now(),true)!="" || !managedPromptReady(h.terminalTail,active.prompt) {
 		s.mu.Unlock(); return uncertain("raw bootstrap context lost")
@@ -167,13 +179,14 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	if e=wait(1,false); e!=nil { return uncertain("READY: "+e.Error()) }
 	phase:=1
 	if stream {
-		for _,chunk:=range streamChunks(data) {
+		for _,chunk:=range streamChunks(plan.accepted(data)) {
 			if e=send(streamPacket(id,'P',phase,chunk),phase); e!=nil { return uncertain("stream dispatch: "+e.Error()) }
 			phase++
 			if e=wait(phase,false); e!=nil { return uncertain("stream response: "+e.Error()) }
 		}
-		digest:=sha256.Sum256(data)
-		closePacket=streamPacket(id,'Q',phase,digest[:])
+		digest:=sha256.Sum256(plan.accepted(data))
+		kind,_:=plan.closeKinds()
+		closePacket=streamPacket(id,kind,phase,digest[:])
 	} else {
 		if e=send(probePacket,phase); e!=nil { return uncertain("PROBE: "+e.Error()) }
 		phase++
@@ -186,15 +199,21 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	echo:=append([]byte(nil),cap.echo...)
 	h.rawCapture=nil; h.privateFrame=nil
 	s.mu.Unlock()
-	if out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || out.Output!="" || !bytes.Equal(echo,data) { return uncertain("invalid final receipt") }
+	accepted:=data
+	if stream { accepted=plan.accepted(data) }
+	wantEcho:=accepted
+	if stream && plan.mode==streamHashMode { wantEcho=nil }
+	if out.GuardRejected || out.ExitCode!=0 || out.OutputTruncated || out.Output!="" || !bytes.Equal(echo,wantEcho) { return uncertain("invalid final receipt") }
 	after,e:=settings("command stty -g")
 	if e!=nil || !bytes.Equal(before.Data,after.Data) || !verifyContext() { return uncertain("terminal restoration or shell identity not verified") }
 	s.mu.Lock()
 	touchContexts(m,time.Now())
 	s.mu.Unlock()
-	d:=sha256.Sum256(echo)
+	d:=sha256.Sum256(accepted)
 	safe=true
-	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(echo),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend}}
+	op:=""; cancelled:=false
+	if stream { op=plan.mode; cancelled=plan.cancelAfter>=0 }
+	return Response{Success:true,Data:RawProbeResult{MachineResult:MachineResult{OperationID:id,InstanceID:instance,ContextGeneration:generation,Size:len(accepted),SHA256:hex.EncodeToString(d[:]),Data:echo},TerminalRestored:true,Backend:backend,Operation:op,Cancelled:cancelled}}
 }
 
 func (c *Client) RawProbe(name string,size,timeout int,guard ShellGuard,instance string,generation int)(RawProbeResult,error) {
@@ -210,10 +229,22 @@ func (c *Client) RawProbe(name string,size,timeout int,guard ShellGuard,instance
 // StreamProbe tests a relay-safe multi-packet exchange. It is bounded and
 // diagnostic-only; no remote path, file write or arbitrary code is accepted.
 func (c *Client) StreamProbe(name string,data []byte,timeout int,guard ShellGuard,instance string,generation int)(RawProbeResult,error) {
+	return c.StreamProbeWithOptions(name,data,timeout,guard,instance,generation,streamEchoMode,nil)
+}
+
+// cancelAfter is a planned cancellation at a verified packet boundary,
+// not asynchronous interruption of a running operation.
+func (c *Client) StreamProbeWithOptions(name string,data []byte,timeout int,guard ShellGuard,instance string,generation int,mode string,cancelAfter *int)(RawProbeResult,error) {
 	if len(data)>MaxStreamProbe || timeout<1 || timeout>30 || !validMachinePin(instance,generation) { return RawProbeResult{},fmt.Errorf("INVALID_REQUEST: stream probe limits or pins") }
-	r,e:=decodeTask[RawProbeResult](c.send(Request{Action:"machine-stream-probe",Name:name,Force:true,Upload:data,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context,ExpectedInstance:instance,ExpectedGeneration:generation}))
+	plan:=streamPlan{mode:mode,cancelAfter:-1}
+	if cancelAfter!=nil { if *cancelAfter<0 { return RawProbeResult{},fmt.Errorf("INVALID_REQUEST: negative cancellation boundary") }; plan.cancelAfter=*cancelAfter }
+	if err:=plan.validate(len(data)); err!=nil { return RawProbeResult{},err }
+	r,e:=decodeTask[RawProbeResult](c.send(Request{Action:"machine-stream-probe",Name:name,Force:true,Upload:data,TimeoutSec:timeout,ExpectHost:guard.Host,ExpectUser:guard.User,ExpectContext:guard.Context,ExpectedInstance:instance,ExpectedGeneration:generation,Mode:mode,StreamCancelAfter:cancelAfter}))
 	if e!=nil { return RawProbeResult{},e }
-	d:=sha256.Sum256(data)
-	if r.Backend!="armored-pty-v2" || !r.TerminalRestored || r.Size!=len(data) || !bytes.Equal(r.Data,data) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: stream probe response mismatch") }
+	accepted:=plan.accepted(data)
+	wantEcho:=accepted
+	if mode==streamHashMode { wantEcho=nil }
+	d:=sha256.Sum256(accepted)
+	if r.Backend!="armored-pty-v2" || !r.TerminalRestored || r.Operation!=mode || r.Cancelled!=(cancelAfter!=nil) || r.Size!=len(accepted) || !bytes.Equal(r.Data,wantEcho) || r.SHA256!=hex.EncodeToString(d[:]) || !taskIDPattern.MatchString(r.OperationID) || !taskIDPattern.MatchString(r.InstanceID) || r.ContextGeneration<1 || (instance!="" && (r.InstanceID!=instance || r.ContextGeneration!=generation)) { return RawProbeResult{},fmt.Errorf("INTEGRITY: stream probe response mismatch") }
 	return r,nil
 }
