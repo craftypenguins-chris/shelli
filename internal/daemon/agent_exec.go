@@ -278,6 +278,7 @@ func (s *Server) handleShellExec(req Request) Response {
 		if task!=nil {
 			controlFailed=task.controlFailed
 			contextLost=h.managed==nil || childEnded(h.managed) || h.managed.token!=active.Token
+			if deadline.Before(verifyDeadline) { verifyDeadline=deadline }
 			if task.status.CancelRequested && task.cancelDeadline.Before(verifyDeadline) { verifyDeadline=task.cancelDeadline }
 			if task.status.CancelRequested && !capture.done && capture.admitted && managedPromptReady(h.terminalTail,active.prompt) { interrupted=true }
 			if task.status.CancelRequested && task.cancelDeadline.Before(deadline) { deadline=task.cancelDeadline }
