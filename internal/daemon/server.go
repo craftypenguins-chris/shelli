@@ -86,6 +86,7 @@ type Server struct {
 	shutdownOnce sync.Once
 	auditFile *os.File
 	auditFailed bool
+	auditRotations uint64
 
 	socketDir string
 	storage   OutputStorage
@@ -521,6 +522,7 @@ func (s *Server) handleCreate(req Request) Response {
 		return Response{Error: "daemon is shutting down"}
 	}
 
+	if req.Action=="create" && s.operationPolicy().RequireGuarded { return s.denyPolicyLocked(nil,"guarded_session_required") }
 	var replacing *sessionHandle
 	archive:=""
 	if h, exists := s.handles[req.Name]; exists {
@@ -542,6 +544,7 @@ func (s *Server) handleCreate(req Request) Response {
 		return Response{Error:"expected replacement instance not found"}
 	}
 
+	if !s.sessionCapacityLocked() { return s.denyPolicyLocked(nil,"session_capacity") }
 	command := req.Command
 	var managed *managedContext
 	if req.Action == "create-managed" || req.Action == "create-managed-readiness" || req.Action=="create-managed-replace" {
@@ -588,6 +591,7 @@ func (s *Server) handleCreate(req Request) Response {
 		rows = 24
 	}
 
+	if !s.admitAuditLocked(&sessionHandle{name:req.Name,managed:managed},"session_create") { return Response{Error:"required admission audit unavailable"} }
 	// Archive before starting a replacement launcher. If archive fails,
 	// no new remote connection or command is attempted.
 	if replacing!=nil {
@@ -1068,6 +1072,7 @@ func (s *Server) handleSend(req Request) Response {
 		s.mu.Unlock()
 		return Response{Success: false, Error: fmt.Sprintf("session %q is stopped", req.Name)}
 	}
+	if h.managed==nil && s.operationPolicy().RequireGuarded { resp:=s.denyPolicyLocked(h,"guarded_session_required"); s.mu.Unlock(); return resp }
 	if h.managed != nil {
 		s.auditLocked(h,"raw_input","denied")
 		s.mu.Unlock()
@@ -1084,6 +1089,7 @@ func (s *Server) handleSend(req Request) Response {
 		return Response{Success: false, Error: fmt.Sprintf("session %q not running", req.Name)}
 	}
 
+	if !s.admitAuditLocked(h,"raw_input") { return Response{Error:"required admission audit unavailable"} }
 	data := req.Input
 	if req.Newline {
 		data += "\n"
