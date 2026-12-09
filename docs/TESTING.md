@@ -150,3 +150,8 @@ Phase 5E full regression passed (17 suites, 94.6s) after Teleport preflight
 was resolved. Phase 5F extends configuration and lifecycle tests with
 operation admission policy, capacity and audit rotation/failure coverage.
 Full Phase 5F validation pending.
+
+Phase 5F full regression passed (17 suites, 97.9s, 844573a). Phase 6 extends
+Go tests and existing local/Teleport/privileged fixtures with read-only
+filesystem operations, byte paths, verified downloads and private history
+checks. Full Phase 6 regression pending.
