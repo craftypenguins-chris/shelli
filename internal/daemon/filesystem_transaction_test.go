@@ -133,6 +133,7 @@ func TestFilesystemBulkWrite(t *testing.T) {
 	inline:=req
 	inline.Backend=FSBackendInline
 	if inline.validate()==nil { t.Fatal("oversized inline write accepted") }
+	if _,err:=c.MachineProbe("armored-write",0,5,guard); err!=nil { t.Fatal(err) }
 	before,_,err:=c.Read("armored-write","all",0,0)
 	if err!=nil { t.Fatal(err) }
 	out,err:=c.FilesystemWrite("armored-write",req,30,guard,st.InstanceID,st.Generation)
