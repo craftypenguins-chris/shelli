@@ -77,6 +77,7 @@ func (r *rawProbeCapture) finalCount() int {
 func (r *rawProbeCapture) consumeStream() {
 	for r.count<len(r.expected) {
 		e:=r.expected[r.count]
+		if e.kind=='F' { r.consumeFilesystemPacket(); return }
 		want:=e.wire[r.matched:]
 		// Check even partial data immediately, without scanning for a
 		// new header or accepting any noncanonical encoding.
