@@ -37,6 +37,8 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	}
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
+	probePacket,closePacket,err:=rawProbePackets(id,req.PayloadSize)
+	if err!=nil { return Response{Error:err.Error()} }
 	s.mu.Lock()
 	h:=s.handles[req.Name]
 	if s.stopping || h==nil || h.managed==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || h.screen!=nil {
@@ -149,9 +151,9 @@ func (s *Server) handleRawProbe(req Request) (response Response) {
 	}
 	if e=wait(1,false); e!=nil { return uncertain("READY: "+e.Error()) }
 	data:=rawFixture(req.PayloadSize)
-	if e=send(rawPacket(id,'P',1,data),1); e!=nil { return uncertain("PROBE: "+e.Error()) }
+	if e=send(probePacket,1); e!=nil { return uncertain("PROBE: "+e.Error()) }
 	if e=wait(2,false); e!=nil { return uncertain("ECHO: "+e.Error()) }
-	if e=send(rawPacket(id,'Q',2,nil),2); e!=nil { return uncertain("CLOSE: "+e.Error()) }
+	if e=send(closePacket,2); e!=nil { return uncertain("CLOSE: "+e.Error()) }
 	if e=wait(3,true); e!=nil { return uncertain("ACK/return: "+e.Error()) }
 	s.mu.Lock()
 	out:=cap.finish.result()
