@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	var source,oldHash string
+	var source,oldHash,backend string
 	var create,asJSON bool
 	c:=&cobra.Command{Use:"write SESSION REMOTE_PATH",Args:cobra.ExactArgs(2),Short:"Publish a small verified remote file under an explicit context grant",
 		RunE:func(cmd *cobra.Command,args []string)error{
@@ -29,13 +29,14 @@ func init() {
 			data,err:=io.ReadAll(io.LimitReader(f,daemon.MaxFSWriteBytes+1))
 			if err!=nil { return err }
 			if len(data)>daemon.MaxFSWriteBytes { return fmt.Errorf("source exceeds 4096 bytes") }
-			r,err:=daemon.NewClient().FilesystemWrite(args[0],daemon.FSWriteRequest{Path:[]byte(args[1]),Data:data,Create:create,ExpectedVersion:fsVersion,ExpectedSHA256:oldHash},fsTimeout,fsGuard(),fsInstance,fsGeneration)
+			r,err:=daemon.NewClient().FilesystemWrite(args[0],daemon.FSWriteRequest{Backend:backend,Path:[]byte(args[1]),Data:data,Create:create,ExpectedVersion:fsVersion,ExpectedSHA256:oldHash},fsTimeout,fsGuard(),fsInstance,fsGeneration)
 			if err!=nil { return err }
 			if asJSON { return printTaskJSON(r) }
 			fmt.Printf("Published %d bytes, SHA-256 %s (operation %s)\n",r.Size,r.SHA256,r.OperationID)
 			return nil
 		}}
 	c.Flags().StringVar(&source,"from","","Local regular file (max 4096 bytes)")
+	c.Flags().StringVar(&backend,"backend",daemon.FSBackendInline,"Explicit write backend: inline-gnu or armored-pty-v2")
 	c.Flags().BoolVar(&create,"create",false,"Create only; never overwrite an existing destination")
 	c.Flags().StringVar(&oldHash,"expect-sha256","","Required previous content digest for replacement")
 	c.Flags().BoolVar(&asJSON,"json",false,"Return verified write receipt")
