@@ -118,20 +118,28 @@ func (s *Server) privateRound(l transitionLease,id,input string,guard ShellGuard
 // writes are bounded nonblocking syscalls. Release Server.mu between
 // attempts so output capture can drain echo and other sessions progress.
 func (s *Server) writePrivateLine(l transitionLease,f *frameCapture,wire string) error {
-	data:=[]byte(wire)
-	for offset:=0; offset<len(data); {
+	return sendPrivateLine([]byte(wire),func(data []byte)(int,error){
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		err:=l.checkLocked()
 		h:=l.h
-		if err!=nil || s.stopping || h.managed==nil || childEnded(h.managed) || !h.privateMode || h.privateFrame!=f || f.started || f.done {
-			s.mu.Unlock()
-			return fmt.Errorf("private dispatch interrupted after %d of %d bytes",offset,len(data))
+		if err!=nil { return 0,err }
+		if s.stopping || h.managed==nil || childEnded(h.managed) || !h.privateMode || h.privateFrame!=f || f.started || f.done {
+			return 0,fmt.Errorf("private dispatch context lost")
 		}
+		return writePrivateChunk(l.p.File(),data)
+	})
+}
+
+// write must check the lease/deadline before every attempt and return the
+// count accepted by the transport. No retry of a whole line is permitted.
+func sendPrivateLine(data []byte,write func([]byte)(int,error)) error {
+	for offset:=0; offset<len(data); {
 		end:=min(offset+512,len(data))
-		n,err:=writePrivateChunk(l.p.File(),data[offset:end])
-		s.mu.Unlock()
-		if err!=nil || n<0 || n>end-offset { return fmt.Errorf("private transport write failed after %d of %d bytes",offset,len(data)) }
+		n,err:=write(data[offset:end])
+		if n<0 || n>end-offset { return fmt.Errorf("invalid private transport write count") }
 		offset+=n
+		if err!=nil { return fmt.Errorf("private dispatch interrupted after %d of %d bytes: %w",offset,len(data),err) }
 		if offset<end { time.Sleep(5*time.Millisecond) }
 	}
 	return nil
