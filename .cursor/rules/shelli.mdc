@@ -124,3 +124,8 @@ read JSON base64 fields instead of printing raw binary. Never assume a file
 version is a snapshot or that shell path checks enforce containment. No remote
 filesystem write API is available. Use explicit authorized guarded execution
 only when required and permitted; do not bypass operation policy.
+
+Phase 7A: filesystem writes remain unimplemented. Never self-grant
+filesystem write permission. An explicit operator grant is generation-
+pinned, short-lived, and subordinate to daemon policy. Use the private
+upload probe only for nonsensitive disposable diagnostic fixtures.
