@@ -459,3 +459,5 @@ T2A validated at c47ed32 (2026-12-09, 17/17, 135.6s). T2B foreground worker-fail
 T2B validated at c664bb8 (2026-12-09, 17/17, 150.5s). T2C live pinned stream cancellation, acknowledged progress metadata and fail-stop local launcher lifecycle implemented; regression pending. Status is in-memory, cancellation is boundary-based, remote process cleanup after transport loss is not guaranteed. T3 filesystem migration is the next gate if this regression passes.
 
 T2C validated at 4869905 (2026-12-09, 17/17, 144.7s). T3A explicit armored read-only filesystem transport implemented, validation pending. Inline remains default; same metadata/version semantics and read limits. T3B staged write migration and T4 bulk transfer follow the validation gates.
+
+T3A validated at 1ec42bb (2026-12-09, 17/17, 163.8s). T3B explicit armored staged write migration implemented, validation pending. Same write grants, atomic publication and metadata policy, 4 KiB maximum, one armored append packet. Existing inline remains default. T4 persistent transactions/bulk transfers and benchmarks follow.
