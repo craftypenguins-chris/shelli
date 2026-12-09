@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// One bounded, in-memory metadata record per session. No payload, command,
-// context token, or remote output is retained here. Server.mu protects it.
+// One bounded, in-memory metadata record per session. Status contains no
+// payload, command, context token or remote output. The internal active
+// record holds the context token only until completion. Server.mu protects it.
 type StreamStatus struct {
 	OperationID string `json:"operation_id"`
 	Session string `json:"session"`
@@ -33,7 +34,7 @@ type streamRecord struct {
 
 func streamStatusSnapshot(h *sessionHandle) StreamStatus {
 	st:=h.streamRecord.status
-	st.LauncherCleanupPending=st.LauncherStopRequested && h.cmd!=nil
+	st.LauncherCleanupPending=h.cmd!=nil && (st.LauncherStopRequested || (st.State=="uncertain" && (h.state==StateStopped || h.transportLost)))
 	return st
 }
 
