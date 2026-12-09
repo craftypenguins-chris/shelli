@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var fsCmd=&cobra.Command{Use:"fs",Short:"Read-only remote filesystem operations through a verified session"}
+var fsCmd=&cobra.Command{Use:"fs",Short:"Verified remote filesystem operations (writes require explicit grants)"}
 var fsTimeout int
 var fsHost,fsUser,fsContext,fsInstance,fsVersion string
 var fsGeneration int
