@@ -186,3 +186,8 @@ integration assertions require the actual conflict or policy denial.
 An isolated Go 1.23 frame calculation using the revised code measured
 3377 and 3470 bytes respectively for replacement. Full Go 1.25 and
 local/remote/privileged runtime validation remain pending.
+
+At da02c9d the targeted filesystem tests and local/Teleport/sudo staged
+write integration passed. Docker staged writes were not reached because
+T1 raw diagnostics failed earlier in the privileged Docker context.
+Full validation is still pending; see [raw transport](RAW-MACHINE-TRANSPORT.md).
