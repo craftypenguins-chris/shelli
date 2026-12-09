@@ -195,3 +195,10 @@ passed sudo raw diagnostics and staged writes, then failed the Docker
 eight-byte Ctrl-^ detach sequence, and raw probe packets are preflighted
 against it without removing any byte values from the fixture. Full
 regression pending. See RAW-MACHINE-TRANSPORT.md for limitations.
+
+80f91d4: all 17 suites passed (134.3s), including Docker T1 and 7B writes.
+T2A adds TestStreamProtocol*, TestStreamProbeBootstrapFrame and
+TestManagedStreamProbe, plus 256 KiB four-packet fixtures in the existing
+local/Teleport/sudo/Docker machine suites. Includes reserved Docker escape
+bytes as payload, exact receipt, terminal restoration and history checks.
+T2A cumulative regression pending.
