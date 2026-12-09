@@ -438,6 +438,8 @@ func (s *Server) handleConn(conn net.Conn) {
 		resp = s.handleRawProbe(req)
 	case "machine-upload-probe":
 		resp = s.handleUploadProbe(req)
+	case "filesystem-stream-download":
+		resp = s.handleFilesystemDownload(req)
 	case "filesystem-readonly":
 		resp = s.handleFilesystem(req)
 	case "filesystem-write", "filesystem-stream-write":
