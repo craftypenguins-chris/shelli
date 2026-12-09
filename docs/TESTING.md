@@ -155,3 +155,8 @@ Phase 5F full regression passed (17 suites, 97.9s, 844573a). Phase 6 extends
 Go tests and existing local/Teleport/privileged fixtures with read-only
 filesystem operations, byte paths, verified downloads and private history
 checks. Full Phase 6 regression pending.
+
+Phase 6 full regression passed (17 suites, 113.6s, 4c2d954). Phase 7A
+extends machine fixtures with private outbound binary round trips, and
+lifecycle tests with temporary filesystem write grants. Full validation
+pending.
