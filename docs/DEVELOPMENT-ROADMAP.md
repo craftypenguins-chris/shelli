@@ -432,3 +432,13 @@ Phase 7B implements bounded staged create-only and conditional replacement
 with explicit grants, private transfer and a restrictive metadata subset;
 full regression pending. Phase 7C broader metadata/conflict coverage, 7D
 patch/diff remain pending.
+
+### Transport gate before 7C/7D
+
+[Raw PTY machine transport](RAW-MACHINE-TRANSPORT.md): T1 negotiated
+raw-mode diagnostic implemented, validation pending. T2 production
+protocol and failure containment, T3 filesystem backend migration,
+T4 scale benchmarks and editor integration follow the validation gates.
+Phase 7B inline writes are still unvalidated after the frame-size and
+syntax corrections. Do not silently switch existing filesystem APIs to
+raw transport or accept arbitrary outbound payloads in T1.
