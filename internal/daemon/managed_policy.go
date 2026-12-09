@@ -119,7 +119,23 @@ type securityEvent struct {
 }
 
 func (s *Server) auditLocked(h *sessionHandle,event,result string) {
-	if s.auditFile==nil { return }
+	_ = s.writeAuditLocked(h,event,result,false)
+}
+
+// Strict audit is an admission gate only. Leave, recover, cancellation,
+// stop and shutdown remain available even if the audit destination fails.
+func (s *Server) admitAuditLocked(h *sessionHandle,event string) bool {
+	required:=s.configuration!=nil && s.configuration.Settings.AuditRequired
+	if required && s.auditFailed { return false }
+	err:=s.writeAuditLocked(h,event,"admitted",required)
+	return err==nil || !required
+}
+
+func (s *Server) writeAuditLocked(h *sessionHandle,event,result string,durable bool) error {
+	if s.auditFile==nil {
+		if durable { s.auditFailed=true; return fmt.Errorf("audit unavailable") }
+		return nil
+	}
 	e:=securityEvent{Time:time.Now().UTC(),Event:event,Result:result,LocalUID:os.Geteuid()}
 	if h!=nil {
 		e.Session=h.name
@@ -130,8 +146,9 @@ func (s *Server) auditLocked(h *sessionHandle,event,result string) {
 		}
 	}
 	data,err:=json.Marshal(e)
-	if err==nil { _,err=s.auditFile.Write(append(data,'\n')) }
+	if err==nil { err=s.appendAuditLocked(append(data,'\n'),durable) }
 	if err!=nil { s.auditFailed=true; log.Printf("security audit write failed: %v",err) }
+	return err
 }
 
 func (s *Server) openAudit() (*os.File,error) {
