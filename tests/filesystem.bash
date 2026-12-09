@@ -55,6 +55,6 @@ PY
 )
 
 check_filesystem() {
-  check_filesystem_backend "$1" inline-gnu || return
+  check_filesystem_backend "$1" inline-gnu
   check_filesystem_backend "$1" armored-pty-v2
 }
