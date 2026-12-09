@@ -1,0 +1,85 @@
+# Raw PTY machine transport — plan and decision record
+
+The existing local Unix socket is not the bottleneck. The inline machine
+protocol passes a whole guarded shell command through a remote terminal,
+with a conservative 3500-byte physical-line ceiling. Linux canonical input
+can truncate a line at 4096 bytes including newline; interactive Readline
+may use noncanonical input but not every nested relay is equivalent.
+Splitting a write syscall does not solve canonical line truncation.
+
+Decision: retain the local daemon/socket, persistent Bash, exact context
+pins, and explicit sudo/Docker transitions. Add a negotiated foreground
+machine helper within the current shell. No second SSH connection, remote
+listener, service installation, credentials, or implicit elevation.
+Do not silently select a different backend or bypass transport recording.
+
+## T1 — bounded raw protocol diagnostic
+
+- Reserve the same exclusive managed-session lease and admission audit used
+  by private machine operations. Require an idle bound context; pin instance,
+  generation and exact shell identity. No ordinary command/task/transition
+  is admitted while the helper owns the PTY.
+- Check Python 3 and save the terminal's stty -g representation privately.
+  Launch the daemon-owned, hash-checked helper in one bounded guarded command.
+  Save actual termios settings, set raw mode on the helper's terminal, and
+  negotiate protocol readiness before sending a payload.
+- Binary packet: ASCII SLR1, 32 ASCII hex operation nonce, one-byte message
+  kind, big-endian uint32 sequence and length, 32 raw SHA-256 bytes, then
+  exactly length bytes. Maximum 65536 bytes per packet. Fixed protocol
+  sequence READY, PROBE/ECHO, CLOSE/ACK; no arbitrary code or file RPC.
+  Validate the entire header, sequence, size and digest; no resynchronizing
+  through untrusted binary data. The helper accepts only a deterministic
+  synthetic probe, not file data. A bounded accumulator receives before
+  history or marker processing. Route only post-protocol shell output to
+  the ordinary completion/prompt parser.
+- Partial nonblocking PTY writes use the exact unsent suffix under the
+  lease/deadline; never replay accepted bytes or commands. Read and write
+  both have finite deadlines, no automatic retry. Helper restores termios
+  in finally on normal exit or catchable failure. After close ACK require
+  outer completion, exact prompt, original stty -g and exact context.
+- If the stream is malformed, helper disappears, timing is uncertain, or
+  restoration fails, latch privacy suppression and quarantine. Do not
+  type recovery commands into a possibly raw or unverified terminal.
+  Destroy/recreate the disposable session explicitly. SIGKILL, transport
+  loss, nested PTY relay behavior and late bytes cannot be guaranteed
+  recoverable. No claim of arbitrary binary input safety after helper death.
+  T1 is a diagnostic using fixed nonsensitive synthetic data only.
+- Measure 0 bytes, all byte values, and 64 KiB in a single packet (larger
+  than the canonical input line). Test local, SSH where available,
+  Teleport, sudo and Docker. Assert digest, byte equality, termios restore,
+  shell return, no transcript changes, and busy/identity/size rejection.
+  Test split header/body, bad nonce/type/sequence/hash/length and truncated
+  packets in unit tests. External Teleport recording remains in effect;
+  obtain approval for protocol testing on managed targets.
+
+## T2 — production helper protocol
+
+After T1 full regression: design robust failure containment before arbitrary
+outbound data (e.g. separate clean stream or shell-safe armored requests
+over raw mode, authenticated close, fail-stop supervisor; raw bytes falling
+through to a parent shell are not acceptable). Bind helper identity/version
+and lifetime to the context. Add structured request/response types, bounded
+streaming, progress, explicit close/cancel and verified cleanup. No remote
+mutation until this gate passes. The helper runs for an exclusive transaction
+or explicit bounded machine lease, not indefinitely in an idle terminal.
+No transparent fallback on ambiguous transport failure.
+
+## T3 — filesystem migration
+
+Port stat/list/range/checksum and staged write primitives to the helper.
+Keep descriptor-relative path checks, exact version and digest checks, explicit
+write grants, audit admission and commit gate. Preserve create-only no-replace,
+conditional atomic rename and unknown-outcome semantics. Validate same-context
+writes, revocation, conflict, interrupted commit, metadata rejection and
+cleanup. Retire helper compression and per-chunk Bash invocation on the new
+backend. Keep inline backend as an explicitly selected compatibility option,
+not a silent fallback. Existing Phase 7B remains unvalidated until its tests pass.
+
+## T4 — scale and editor integration
+
+Benchmark 1/10/100 MiB with bounded memory and latency; add bulk streaming,
+then read-only mount/MCP and editor integration. Continue Phase 7C metadata
+and Phase 7D patching on validated transport. Do not claim a native POSIX
+filesystem or binary-transparent SSH relay until tested.
+
+T1 implementation status: pending validation. T2–T4 planned only.
