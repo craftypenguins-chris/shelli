@@ -186,8 +186,8 @@ except OSError:
 print("OK:"+want,end="")
 `
 
-// The armored backend can carry one entire existing 4 KiB write in
-// a single packet; the inline physical-frame limit remains unchanged.
+// Armored appends are independently digest-pinned 32 KiB chunks.
+// The inline physical-frame limit remains unchanged.
 func fsWriteAppendSource(armored bool) string {
 	if armored { return strings.NewReplacer("len(b)>384","len(b)>32768","s.st_size+len(b)>4096","s.st_size+len(b)>1048576").Replace(fsWriteAppend) }
 	return fsWriteAppend
