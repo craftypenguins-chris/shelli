@@ -29,17 +29,29 @@ func TestFilesystemWriteRequestValidation(t *testing.T) {
 func TestFilesystemWriteFrames(t *testing.T) {
 	id:=strings.Repeat("a",32)
 	pin:=strings.Repeat("9",20)+":"+strings.Repeat("9",20)
-	r:=FSWriteRequest{Path:[]byte("/tmp/shelli-write.ABCDEFGH/file"),ExpectedVersion:strings.Repeat("b",64),ExpectedSHA256:strings.Repeat("c",64)}
-	guard:=ShellGuard{Context:"cp-craftytools-dev.core.craftypenguins.ca|root|0|12345678|12345678-1234-1234-1234-123456789012|pid:[4026531836]|mnt:[4026531832]"}
-	for name,producer:=range map[string]string{
-		"stage":fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-","replace")...),
-		"append":fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pin,pin,base64.StdEncoding.EncodeToString(make([]byte,fsWriteChunk)),"4096")...),
-		"replace":fsWriteProducer(fsWriteCommitSource(false),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","replace",id+":1234:31:",r.ExpectedVersion,r.ExpectedSHA256)...),
-		"create":fsWriteProducer(fsWriteCommitSource(true),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","create",id+":1234:31:","","")...),
-		"cleanup":fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pin,pin)...),
-	} {
-		wire:=guardedShellFrame(id,machineCommand(id,producer),guard)
-		if len(wire)>3500 || strings.Count(wire,"\n")!=1 { t.Fatalf("%s physical frame length %d",name,len(wire)) }
+	guard:=ShellGuard{Context:"cp-craftytools-dev.core.craftypenguins.ca|cp-chris|5015|12345678|12345678-1234-1234-1234-123456789012|pid:[4026531836]|mnt:[4026531832]"}
+	for _,path:=range []string{"/tmp/shelli-write.ABCDEFGH/file","/tmp/"+strings.Repeat("x",96)} {
+		r:=FSWriteRequest{Path:[]byte(path),ExpectedVersion:strings.Repeat("b",64),ExpectedSHA256:strings.Repeat("c",64)}
+		prefix:=id+":1234:"+strconv.Itoa(len(r.Path))+":"
+		for name,producer:=range map[string]string{
+			"stage":fsWriteProducer(fsWriteStage,fsWriteArgs(r,id,"-","-","replace")...),
+			"append":fsWriteProducer(fsWriteAppend,fsWriteArgs(r,id,pin,pin,base64.StdEncoding.EncodeToString(make([]byte,fsWriteChunk)),"4096")...),
+			"replace":fsWriteProducer(fsWriteCommitSource(false),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","replace",prefix,r.ExpectedVersion,r.ExpectedSHA256)...),
+			"create":fsWriteProducer(fsWriteCommitSource(true),fsWriteArgs(r,id,pin,pin,strings.Repeat("d",64),"4096","create",prefix,"","")...),
+			"cleanup":fsWriteProducer(fsWriteCleanup,fsWriteArgs(r,id,pin,pin)...),
+		} {
+			wire:=guardedShellFrame(id,machineCommand(id,producer),guard)
+			t.Logf("%s path bytes %d: physical frame %d bytes",name,len(path),len(wire))
+			if len(wire)>3500 || strings.Count(wire,"\n")!=1 { t.Fatalf("%s physical frame length %d",name,len(wire)) }
+		}
+	}
+}
+
+func TestFilesystemWriteLiteralWord(t *testing.T) {
+	for _,arg:=range []string{"","YWJjZA==","-","12:34","a_b-c/+","a b","a'\"b","$(printf nope)","*","~","$HOME","a\nb","\xff"} {
+		cmd:=exec.Command("bash","--noprofile","--norc","-c","builtin printf '%s' "+fsWriteWord(arg))
+		b,err:=cmd.Output()
+		if err!=nil || string(b)!=arg { t.Fatalf("literal word %q: %q %v",arg,b,err) }
 	}
 }
 
