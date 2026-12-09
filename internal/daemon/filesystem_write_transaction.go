@@ -22,7 +22,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	if armored!=(req.Action=="filesystem-stream-write") { return Response{Error:"INVALID_REQUEST: write backend/action mismatch"} }
 	backend:=FSBackendInline
 	chunkSize:=fsWriteChunk
-	if armored { backend=FSBackendArmored; chunkSize=MaxFSWriteBytes }
+	if armored { backend=FSBackendArmored; chunkSize=fsArmoredWriteChunk }
 	id,err:=newFrameID()
 	if err!=nil { return Response{Error:"operation ID unavailable"} }
 	stagePath:=path.Join(path.Dir(string(r.Path)),".shelli-stage-"+id)
@@ -99,7 +99,7 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	}()
 	if err:=l.waitPrompt(active.prompt); err!=nil { return unknown("prompt unavailable before dispatch") }
 	var transaction *filesystemTransaction
-	round:=func(producer string,mutation bool,op byte)(string,error){
+	round:=func(producer string,mutation bool,op byte,chunk ...[]byte)(string,error){
 		rid,e:=newFrameID(); if e!=nil { return "",e }
 		ll:=l
 		ll.requireWriteGrant=mutation
@@ -112,7 +112,11 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 			if transaction!=nil { return "",errArmoredWriteNotAdmitted }
 			return "",fmt.Errorf("authorization or context no longer valid")
 		}
-		if transaction!=nil { return transaction.step(op) }
+		if transaction!=nil {
+		var data []byte
+		if len(chunk)>0 { data=chunk[0] }
+		return transaction.step(op,data)
+	}
 		out,e:=s.privateRound(ll,rid,machineCommand(rid,producer),guard,active.prompt,maxMachineFrame)
 		if e!=nil || out.GuardRejected || out.ExitCode!=0 { return "",fmt.Errorf("private write round not verified") }
 		v,e:=decodeMachine(rid,out)
@@ -173,7 +177,9 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	}
 	for offset:=0;offset<len(r.Data); {
 		end:=min(offset+chunkSize,len(r.Data))
-		v,e=round(appendChunk(pp,sp,offset,r.Data[offset:end]),true,'W')
+		producer:=""
+		if !armored { producer=appendChunk(pp,sp,offset,r.Data[offset:end]) }
+		v,e=round(producer,true,'W',r.Data[offset:end])
 		if errors.Is(e,errArmoredWriteNotAdmitted) { return reject("WRITE_AUTHORIZATION_LOST") }
 		if e!=nil { return unknown("stage append not verified") }
 		if known(v) { return reject(strings.TrimPrefix(v,"ERR:")) }
