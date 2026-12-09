@@ -30,7 +30,9 @@ func init() {
 			data,err:=io.ReadAll(io.LimitReader(f,int64(limit)+1))
 			if err!=nil { return err }
 			if len(data)>limit { return fmt.Errorf("source exceeds %d bytes",limit) }
-			r,err:=daemon.NewClient().FilesystemWrite(args[0],daemon.FSWriteRequest{Backend:backend,Path:[]byte(args[1]),Data:data,Create:create,ExpectedVersion:fsVersion,ExpectedSHA256:oldHash},fsTimeout,fsGuard(),fsInstance,fsGeneration)
+			timeout:=fsTimeout
+			if backend==daemon.FSBackendArmored && len(data)>daemon.MaxFSWriteBytes && !cmd.Flags().Changed("timeout") { timeout=120 }
+			r,err:=daemon.NewClient().FilesystemWrite(args[0],daemon.FSWriteRequest{Backend:backend,Path:[]byte(args[1]),Data:data,Create:create,ExpectedVersion:fsVersion,ExpectedSHA256:oldHash},timeout,fsGuard(),fsInstance,fsGeneration)
 			if err!=nil { return err }
 			if asJSON { return printTaskJSON(r) }
 			fmt.Printf("Published %d bytes, SHA-256 %s (operation %s)\n",r.Size,r.SHA256,r.OperationID)
