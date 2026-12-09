@@ -34,9 +34,13 @@ func filesystemWriteManifest(r FSWriteRequest,id,prefix,mode,digest string)([]by
 }
 
 func filesystemTransactionWire(id string,manifest []byte,timeout int,guard ShellGuard)(string,error) {
+	return filesystemManifestWire(filesystemTransactionHelper,id,manifest,timeout,guard)
+}
+
+func filesystemManifestWire(helper,id string,manifest []byte,timeout int,guard ShellGuard)(string,error) {
 	if len(manifest)==0 || len(manifest)>maxFilesystemManifest { return "",fmt.Errorf("invalid filesystem transaction manifest size") }
 	d:=sha256.Sum256(manifest)
-	worker:=streamFailureGate(machineHelperCommand(filesystemTransactionHelper,id,len(manifest),timeout,hex.EncodeToString(d[:])),id)
+	worker:=streamFailureGate(machineHelperCommand(helper,id,len(manifest),timeout,hex.EncodeToString(d[:])),id)
 	wire:=guardedShellFrame(id,worker,guard)
 	if len(wire)>3500 { return "",fmt.Errorf("filesystem transaction bootstrap exceeds safe PTY line length (%d/3500)",len(wire)) }
 	return wire,nil
@@ -72,6 +76,7 @@ func (r *rawProbeCapture) armTransactionResponse(kind byte,seq int,data []byte)e
 }
 
 type filesystemTransaction struct {
+	download bool
 	l transitionLease
 	guard ShellGuard
 	prompt string
@@ -87,7 +92,7 @@ func (t *filesystemTransaction) checkLocked()error {
 	s:=l.s
 	if e:=l.checkLocked(); e!=nil { return e }
 	m:=h.managed
-	if s.stopping || m==nil || childEnded(m) || !h.agentBusy || !h.privateMode || !s.filesystemWriter || h.agentPoisoned || m.token!=t.guard.Context || expiredContext(m,time.Now(),true)!="" {
+	if s.stopping || m==nil || childEnded(m) || !h.agentBusy || !h.privateMode || (!t.download && !s.filesystemWriter) || h.agentPoisoned || m.token!=t.guard.Context || expiredContext(m,time.Now(),true)!="" {
 		return fmt.Errorf("filesystem transaction context lost")
 	}
 	return nil
@@ -129,8 +134,13 @@ func (t *filesystemTransaction) send(packet []byte,phase int,grant bool)error {
 }
 
 func startFilesystemTransaction(l transitionLease,guard ShellGuard,prompt,id,wire string,manifest []byte)(*filesystemTransaction,error) {
+	return startFilesystemManifest(l,guard,prompt,id,wire,manifest,false)
+}
+
+func startFilesystemManifest(l transitionLease,guard ShellGuard,prompt,id,wire string,manifest []byte,download bool)(*filesystemTransaction,error) {
 	s,h:=l.s,l.h
-	t:=&filesystemTransaction{l:l,guard:guard,prompt:prompt,id:id,cap:newFilesystemTransactionCapture(id,manifest),digest:sha256.New(),seq:2}
+	t:=&filesystemTransaction{download:download,l:l,guard:guard,prompt:prompt,id:id,cap:newFilesystemTransactionCapture(id,manifest),digest:sha256.New(),seq:2}
+	t.cap.download=download
 	t.digest.Write(manifest)
 	var err error
 	t.before,err=t.settings()
@@ -152,9 +162,9 @@ func startFilesystemTransaction(l transitionLease,guard ShellGuard,prompt,id,wir
 
 func (t *filesystemTransaction) step(op byte,chunk []byte)(string,error) {
 	s,h:=t.l.s,t.l.h
-	if op!='S' && op!='W' && op!='C' && op!='D' { return "",fmt.Errorf("invalid filesystem transaction operation") }
+	if (t.download && op!='R') || (!t.download && op!='S' && op!='W' && op!='C' && op!='D') { return "",fmt.Errorf("invalid filesystem transaction operation") }
 	if (op=='W' && (len(chunk)==0 || len(chunk)>fsArmoredWriteChunk)) || (op!='W' && len(chunk)!=0) { return "",fmt.Errorf("invalid transaction chunk") }
-	mutation:=op!='D'
+	mutation:=!t.download && op!='D'
 	s.mu.Lock()
 	if err:=t.checkLocked(); err!=nil { s.mu.Unlock(); return "",err }
 	if mutation && (!s.operationPolicy().AllowFilesystemWrites || !filesystemGrantActive(h,time.Now())) { s.mu.Unlock(); return "",errArmoredWriteNotAdmitted }
