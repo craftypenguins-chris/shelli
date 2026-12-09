@@ -91,9 +91,13 @@ func (s *Server) privateRound(l transitionLease,id,input string,guard ShellGuard
 	f:=newFrameCapture(id,limit)
 	h.privateFrame=f
 	h.terminalTail=""
-	err:=writeTaskControl(l.p.File(),wire)
 	s.mu.Unlock()
-	if err!=nil { return ShellResult{},fmt.Errorf("machine command delivery uncertain") }
+	// A long command may encounter PTY backpressure (especially through
+	// sudo/SSH relays). Continue only the unaccepted suffix, never replay
+	// a command or an accepted byte. The private frame and lease remain
+	// reserved throughout, including while waiting for capacity.
+	if err:=s.writePrivateLine(l,f,wire); err!=nil { return ShellResult{},err }
+	var err error
 	for {
 		s.mu.Lock()
 		err=l.checkLocked()
@@ -108,6 +112,29 @@ func (s *Server) privateRound(l transitionLease,id,input string,guard ShellGuard
 		s.mu.Unlock()
 		time.Sleep(25*time.Millisecond)
 	}
+}
+
+// writePrivateLine sends one already-built physical command line. All
+// writes are bounded nonblocking syscalls. Release Server.mu between
+// attempts so output capture can drain echo and other sessions progress.
+func (s *Server) writePrivateLine(l transitionLease,f *frameCapture,wire string) error {
+	data:=[]byte(wire)
+	for offset:=0; offset<len(data); {
+		s.mu.Lock()
+		err:=l.checkLocked()
+		h:=l.h
+		if err!=nil || s.stopping || h.managed==nil || childEnded(h.managed) || !h.privateMode || h.privateFrame!=f || f.started || f.done {
+			s.mu.Unlock()
+			return fmt.Errorf("private dispatch interrupted after %d of %d bytes",offset,len(data))
+		}
+		end:=min(offset+512,len(data))
+		n,err:=writePrivateChunk(l.p.File(),data[offset:end])
+		s.mu.Unlock()
+		if err!=nil || n<0 || n>end-offset { return fmt.Errorf("private transport write failed after %d of %d bytes",offset,len(data)) }
+		offset+=n
+		if offset<end { time.Sleep(5*time.Millisecond) }
+	}
+	return nil
 }
 
 func (s *Server) handleMachineProbe(req Request) Response {
@@ -195,7 +222,7 @@ func (s *Server) runMachineRounds(req Request,rounds []machineRound) (response R
 	var result ShellResult
 	var payload MachineResult
 	var combined []byte
-	for _,round:=range rounds {
+	for index,round:=range rounds {
 		// Absolute privilege expiry is checked between rounds. No new
 		// payload is dispatched once the authorization has expired.
 		s.mu.Lock()
@@ -204,7 +231,7 @@ func (s *Server) runMachineRounds(req Request,rounds []machineRound) (response R
 		if expired { return Response{Error:"machine privilege expired between rounds; session quarantined"} }
 		var err error
 		result,err=s.privateRound(l,round.id,machineCommand(round.id,round.producer),guard,active.prompt,maxMachineFrame)
-		if err!=nil { return Response{Error:"machine completion uncertain; session quarantined"} }
+		if err!=nil { return Response{Error:fmt.Sprintf("machine round %d/%d: %v; session quarantined",index+1,len(rounds),err)} }
 		if result.GuardRejected { return Response{Error:"machine context verification failed; session quarantined"} }
 		if result.ExitCode!=0 { break }
 		payload,err=decodeMachine(round.id,result)
