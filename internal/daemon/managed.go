@@ -10,6 +10,8 @@ import (
 
 // All mutable managed state is owned by Server.mu.
 type managedContext struct {
+	writeGrantGeneration int
+	writeGrantUntil time.Time
 	profile *ProfileDefaults
 	instance, expectedHost, expectedUser, prompt, token string
 	generation int
@@ -22,6 +24,8 @@ type managedContext struct {
 }
 
 type ManagedStatus struct {
+	FilesystemWriteGranted bool `json:"filesystem_write_granted"`
+	FilesystemWriteGrantUntil *time.Time `json:"filesystem_write_grant_until,omitempty"`
 	HistoryFailed bool `json:"history_failed,omitempty"`
 	Profile *ProfileDefaults `json:"profile,omitempty"`
 	InstanceID string `json:"instance_id"`
@@ -70,6 +74,7 @@ func managedStatus(h *sessionHandle) *ManagedStatus {
 	m := h.managed
 	if m == nil { return nil }
 	status := &ManagedStatus{Profile:m.profile,InstanceID:m.instance, ExpectedHost:m.expectedHost, ExpectedUser:m.expectedUser, Token:m.token, Generation:m.generation}
+	if filesystemGrantActive(h,time.Now()) { status.FilesystemWriteGranted=true; until:=m.writeGrantUntil; status.FilesystemWriteGrantUntil=&until }
 	status.ActiveTask=h.activeTask
 	status.HistoryFailed=h.historyFailed
 	status.Readiness,status.ReadinessHint=readinessState(h)
