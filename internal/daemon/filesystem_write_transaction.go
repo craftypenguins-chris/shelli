@@ -98,10 +98,16 @@ func (s *Server) handleFilesystemWrite(req Request) (response Response) {
 	// Only fixed, known pre-publication error codes are accepted. Never
 	// expose remote stdout/stderr as a diagnostic or infer success.
 	known:=func(v string)bool {
-		switch v { case "ERR:PARENT_CHANGED","ERR:STAGE_CHANGED","ERR:TOO_LARGE","ERR:UNSUPPORTED_FILESYSTEM","ERR:CONFLICT","ERR:STAGE_CREATE_FAILED","ERR:STAGE_WRITE_FAILED","ERR:UNSUPPORTED_METADATA": return true }
+		switch v { case "ERR:UNSUPPORTED","ERR:PARENT_UNAVAILABLE","ERR:PARENT_CHANGED","ERR:STAGE_CHANGED","ERR:TOO_LARGE","ERR:UNSUPPORTED_FILESYSTEM","ERR:CONFLICT","ERR:STAGE_CREATE_FAILED","ERR:STAGE_WRITE_FAILED","ERR:UNSUPPORTED_METADATA": return true }
 		return false
 	}
-	v,e:=round(stage,true)
+	v,e:=round("command python3 -c "+bashQuote("import os,sys,base64,zlib,stat,hashlib,subprocess; assert hasattr(os,'listxattr'); print('OK',end='')")+" || builtin printf 'ERR:UNSUPPORTED'",false)
+	if e!=nil { return unknown("write capability probe not verified") }
+	if v=="ERR:UNSUPPORTED" {
+		if !verify() { return unknown("write capability return not verified") }; safe=true; return Response{Error:"UNSUPPORTED: Python 3 write backend unavailable"}
+	}
+	if v!="OK" { return unknown("unexpected write capability response") }
+	v,e=round(stage,true)
 	if e!=nil { return unknown("stage creation not verified") }
 	if known(v) {
 		if !verify() { return unknown("stage rejection context not verified") }
