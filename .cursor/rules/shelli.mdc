@@ -125,7 +125,15 @@ version is a snapshot or that shell path checks enforce containment. No remote
 filesystem write API is available. Use explicit authorized guarded execution
 only when required and permitted; do not bypass operation policy.
 
-Phase 7A: filesystem writes remain unimplemented. Never self-grant
+Phase 7A/7B: Never self-grant
 filesystem write permission. An explicit operator grant is generation-
 pinned, short-lived, and subordinate to daemon policy. Use the private
 upload probe only for nonsensitive disposable diagnostic fixtures.
+
+Phase 7B: use fs write only under an explicit operator grant and exact
+instance/generation/context pins. Create requires --create; replacement
+requires fresh --expect-version and --expect-sha256. Reject unsupported
+metadata and paths; do not work around the denial with raw shell code.
+If OUTCOME_UNKNOWN, stop mutation, inspect the destination and possible
+stage in the original authorized context; never retry or remove an
+unverified stage automatically. No patch/delete or metadata mutation API.
