@@ -78,6 +78,10 @@ func (r *rawProbeCapture) consumeStream() {
 	for r.count<len(r.expected) {
 		e:=r.expected[r.count]
 		if e.kind=='F' { r.consumeFilesystemPacket(); return }
+		if e.kind=='X' {
+			if len(r.pending)!=0 { r.err=fmt.Errorf("unsolicited transaction response"); r.pending=nil }
+			return
+		}
 		want:=e.wire[r.matched:]
 		// Check even partial data immediately, without scanning for a
 		// new header or accepting any noncanonical encoding.
