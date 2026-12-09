@@ -289,6 +289,7 @@ func NewToolRegistry() *ToolRegistry {
 	r.register("clear", "Clear the output buffer of a session and reset the read position. The session continues running.", clearSchema, r.callClear)
 	r.register("resize", "Resize terminal dimensions of a running session. At least one of cols or rows must be specified.", resizeSchema, r.callResize)
 	r.register("search", "Search session output buffer for regex patterns with context lines", searchSchema, r.callSearch)
+	r.registerFSTools()
 	return r
 }
 

@@ -2,7 +2,7 @@
 id: 93107217-7c90-4ed2-943c-e8485b327727
 title: "Agent tools for remote files"
 type: issue
-status: ready-for-agent
+status: done
 blocked_by:
   - 04-patch-files.md
 parent: issues/remote-files/spec.md
@@ -21,3 +21,5 @@ MCP tools expose the file commands that already exist, and they go through the g
 - [ ] A context mismatch is refused the same way as on the command line
 
 ## Comments
+
+MCP tools `fs_stat`, `fs_read`, `fs_download` and `fs_write` use the existing guarded-session filesystem client. A write without a grant is refused with the same policy error as the command line. A wrong context token is refused with `machine context expectation mismatch`, which is the same refusal `shelli fs stat` returns. The test uses a disposable directory. `go test ./internal/mcp` passed.

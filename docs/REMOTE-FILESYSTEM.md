@@ -15,6 +15,8 @@ remote helper file, or implicit privilege escalation is used.
     shelli fs patch SESSION /etc/motd --from motd.diff --expect-version VERSION
     shelli mount SESSION /remote/dir /local/mnt --expect-instance ID --expect-generation N --expect-context TOKEN
 
+The MCP tools `fs_stat`, `fs_read`, `fs_download` and `fs_write` call those same session operations. They require the same context pins, and `fs_write` uses the same grant and create-or-replace rules as `shelli fs write`.
+
 These require a bound guarded session. They work through the current
 authorized user, sudo or Docker context, not a separate SFTP identity.
 The capability probe exercises the needed GNU option forms; incompatible
