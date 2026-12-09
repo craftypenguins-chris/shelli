@@ -125,7 +125,7 @@ func (s *Server) handleMachineProbe(req Request) Response {
 func (s *Server) runMachine(req Request,id,producer string) (response Response) {
 	s.mu.Lock()
 	h:=s.handles[req.Name]
-	if s.stopping || h==nil || h.managed==nil || h.state!=StateRunning || h.pty==nil || h.screen!=nil {
+	if s.stopping || h==nil || h.managed==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || h.screen!=nil {
 		s.mu.Unlock(); return Response{Error:"machine operation requires a running guarded session"}
 	}
 	s.refreshManagedLocked(h,time.Now())
@@ -134,6 +134,8 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 		s.mu.Unlock(); return Response{Error:"machine context busy, unbound, expired or uncertain"}
 	}
 	active:=m.stack[len(m.stack)-1]
+	if req.FS!=nil && req.FS.ExpectedInstance!="" && (req.FS.ExpectedInstance!=m.instance || req.FS.ExpectedGeneration!=m.generation) { s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH: session instance or generation changed"} }
+	if len(guardedShellFrame(id,machineCommand(id,producer),ShellGuard{Context:active.Token}))>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: machine command exceeds safe PTY line length"} }
 	if (req.ExpectHost!="" && req.ExpectHost!=active.Hostname) || (req.ExpectUser!="" && req.ExpectUser!=active.User) ||
 		(req.ExpectContext!="" && req.ExpectContext!=active.Token) {
 		s.mu.Unlock(); return Response{Error:"machine context expectation mismatch"}
@@ -142,7 +144,8 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
 	if count>=maxMachineOperations { s.mu.Unlock(); return Response{Error:"machine operation capacity reached"} }
 	if !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds { resp:=s.denyPolicyLocked(h,"machine_capacity_or_deadline"); s.mu.Unlock(); return resp }
-	if !s.admitAuditLocked(h,"machine_operation") { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
+	event:="machine_operation"; if req.FS!=nil { event="filesystem_"+req.FS.Operation }
+	if !s.admitAuditLocked(h,event) { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	instance,generation:=m.instance,m.generation
 	h.agentBusy=true
 	h.privateMode=true
@@ -156,7 +159,7 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 		defer s.mu.Unlock()
 		h.privateFrame=nil
 		h.agentBusy=false
-		if safe && s.handles[h.name]==h && h.state==StateRunning && !childEnded(h.managed) && managedPromptReady(h.terminalTail,active.prompt) {
+		if safe && s.handles[h.name]==h && h.state==StateRunning && !h.transportLost && !childEnded(h.managed) && managedPromptReady(h.terminalTail,active.prompt) {
 			h.privateMode=false
 			s.auditLocked(h,"machine_operation","verified_return")
 		} else {
