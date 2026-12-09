@@ -167,3 +167,22 @@ Full validation pending: actual helper, frame size, private create/replace,
 wrong old digest, stale version, grant denial/revocation, no-overwrite,
 unsupported metadata, stage cleanup, local/Teleport/sudo/Docker fixture tests.
 No patch, delete, chmod, chown or directory mutation APIs are added.
+
+### Phase 7B frame-size correction
+
+Initial validation at 4201e61: 12 suites passed, five failed. Both Go
+suites passed the actual filesystem helper but measured a 3564-byte
+replacement frame, exceeding the 3500-byte physical line limit. All
+three failed integration suites rejected replacement at the same
+preflight limit. Create-only and replacement now use separate commit
+scripts, with the replacement metadata/digest checks and publication
+still in one command. The helper uses best compression; only nonempty
+arguments in a strict ASCII literal-word alphabet omit nested quoting.
+Other arguments retain byte-exact Bash quoting. The frame limit is
+unchanged. Preflight now names the over-budget round and byte count.
+Regression checks cover a 31-byte path and 101-byte path with a realistic
+Teleport guard and worst-case decimal device/inode identities; negative
+integration assertions require the actual conflict or policy denial.
+An isolated Go 1.23 frame calculation using the revised code measured
+3377 and 3470 bytes respectively for replacement. Full Go 1.25 and
+local/remote/privileged runtime validation remain pending.
