@@ -123,7 +123,13 @@ func (s *Server) handleMachineProbe(req Request) Response {
 // runMachine owns the exact session instance/generation for the entire
 // private exchange and post-operation context verification. It is an
 // internal primitive for future filesystem producers, not a generic RPC.
-func (s *Server) runMachine(req Request,id,producer string) (response Response) {
+func (s *Server) runMachine(req Request,id,producer string) Response {
+	return s.runMachineRounds(req,[]machineRound{{id:id,producer:producer}})
+}
+
+func (s *Server) runMachineRounds(req Request,rounds []machineRound) (response Response) {
+	if len(rounds)==0 { return Response{Error:"no private rounds"} }
+	id:=rounds[0].id
 	s.mu.Lock()
 	h:=s.handles[req.Name]
 	if s.stopping || h==nil || h.managed==nil || h.state!=StateRunning || h.transportLost || h.pty==nil || h.screen!=nil {
@@ -136,7 +142,8 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	}
 	active:=m.stack[len(m.stack)-1]
 	if req.FS!=nil && req.FS.ExpectedInstance!="" && (req.FS.ExpectedInstance!=m.instance || req.FS.ExpectedGeneration!=m.generation) { s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH: session instance or generation changed"} }
-	if len(guardedShellFrame(id,machineCommand(id,producer),ShellGuard{Context:active.Token}))>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: machine command exceeds safe PTY line length"} }
+	if req.Action=="machine-upload-probe" && req.ExpectedInstance!="" && (req.ExpectedInstance!=m.instance || req.ExpectedGeneration!=m.generation) { s.mu.Unlock(); return Response{Error:"CONTEXT_MISMATCH: session instance or generation changed"} }
+	for _,round:=range rounds { if len(guardedShellFrame(round.id,machineCommand(round.id,round.producer),ShellGuard{Context:active.Token}))>3500 { s.mu.Unlock(); return Response{Error:"INVALID_REQUEST: machine command exceeds safe PTY line length"} } }
 	if (req.ExpectHost!="" && req.ExpectHost!=active.Hostname) || (req.ExpectUser!="" && req.ExpectUser!=active.User) ||
 		(req.ExpectContext!="" && req.ExpectContext!=active.Token) {
 		s.mu.Unlock(); return Response{Error:"machine context expectation mismatch"}
@@ -145,7 +152,7 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	for _,other:=range s.handles { if other.privateMode && other.agentBusy { count++ } }
 	if count>=maxMachineOperations { s.mu.Unlock(); return Response{Error:"machine operation capacity reached"} }
 	if !s.activeOperationCapacityLocked() || req.TimeoutSec>s.operationPolicy().MaxExecSeconds { resp:=s.denyPolicyLocked(h,"machine_capacity_or_deadline"); s.mu.Unlock(); return resp }
-	event:="machine_operation"; if req.FS!=nil { event="filesystem_"+req.FS.Operation }
+	event:="machine_operation"; if req.FS!=nil { event="filesystem_"+req.FS.Operation }; if req.Action=="machine-upload-probe" { event="machine_upload_probe" }
 	if !s.admitAuditLocked(h,event) { s.mu.Unlock(); return Response{Error:"required admission audit unavailable"} }
 	instance,generation:=m.instance,m.generation
 	h.agentBusy=true
@@ -185,9 +192,28 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 	s.auditLocked(h,"machine_operation","started")
 	s.mu.Unlock()
 	guard:=ShellGuard{Context:active.Token}
-	result,err:=s.privateRound(l,id,machineCommand(id,producer),guard,active.prompt,maxMachineFrame)
-	if err!=nil { return Response{Error:"machine completion uncertain; session quarantined"} }
-	if result.GuardRejected { return Response{Error:"machine context verification failed; session quarantined"} }
+	var result ShellResult
+	var payload MachineResult
+	var combined []byte
+	for _,round:=range rounds {
+		// Absolute privilege expiry is checked between rounds. No new
+		// payload is dispatched once the authorization has expired.
+		s.mu.Lock()
+		expired:=expiredContext(m,time.Now(),true)!=""
+		s.mu.Unlock()
+		if expired { return Response{Error:"machine privilege expired between rounds; session quarantined"} }
+		var err error
+		result,err=s.privateRound(l,round.id,machineCommand(round.id,round.producer),guard,active.prompt,maxMachineFrame)
+		if err!=nil { return Response{Error:"machine completion uncertain; session quarantined"} }
+		if result.GuardRejected { return Response{Error:"machine context verification failed; session quarantined"} }
+		if result.ExitCode!=0 { break }
+		payload,err=decodeMachine(round.id,result)
+		if err!=nil { return Response{Error:"machine payload integrity failure; session quarantined"} }
+		if round.verifyUpload {
+			if !bytes.Equal(payload.Data,round.expected) { return Response{Error:"upload round trip integrity failure; session quarantined"} }
+			combined=append(combined,payload.Data...)
+		}
+	}
 	// Verify the same shell even after a producer failure; the private mode
 	// also covers the probe and its echoed context token.
 	probeID,err:=newFrameID()
@@ -206,8 +232,10 @@ func (s *Server) runMachine(req Request,id,producer string) (response Response) 
 		safe=true
 		return Response{Error:fmt.Sprintf("machine producer failed (exit %d); no payload returned",result.ExitCode)}
 	}
-	payload,err:=decodeMachine(id,result)
-	if err!=nil { return Response{Error:"machine payload integrity failure; session quarantined"} }
+	if req.Action=="machine-upload-probe" {
+		digest:=sha256.Sum256(combined)
+		payload=MachineResult{OperationID:id,Size:len(combined),SHA256:hex.EncodeToString(digest[:]),Data:combined}
+	}
 	payload.InstanceID=instance
 	payload.ContextGeneration=generation
 	safe=true
