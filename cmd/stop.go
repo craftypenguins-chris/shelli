@@ -9,8 +9,10 @@ import (
 )
 
 var stopJsonFlag bool
+var stopExpectedInstance string
 
 func init() {
+	stopCmd.Flags().StringVar(&stopExpectedInstance,"expect-instance","","Require exact guarded session instance")
 	stopCmd.Flags().BoolVar(&stopJsonFlag, "json", false, "Output as JSON")
 }
 
@@ -30,9 +32,12 @@ func runStop(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("daemon: %w", err)
 	}
 
-	if err := client.Stop(name); err != nil {
-		return err
-	}
+	var err error
+	if cmd.Flags().Changed("expect-instance") {
+		if stopExpectedInstance=="" { return fmt.Errorf("--expect-instance must not be empty") }
+		err=client.StopInstance(name,stopExpectedInstance)
+	} else { err=client.Stop(name) }
+	if err!=nil { return err }
 
 	if stopJsonFlag {
 		out := map[string]interface{}{

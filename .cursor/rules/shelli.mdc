@@ -1,0 +1,165 @@
+---
+description: Execute commands in an explicitly selected persistent remote Bash session
+alwaysApply: false
+---
+
+Use shelli exec SESSION --shell "COMMAND" for noninteractive remote Bash commands.
+Always verify the explicitly selected target host before changing it.
+Do not infer success from silence. Check completion and exit status.
+Use --timeout for long operations. Never automatically replay a timed-out
+or disconnected command; its effects may already have occurred.
+Do not run parallel commands, raw input, clear or kill against an active session.
+Do not use framed mode for interactive prompts or TUIs.
+Request approval for destructive operations.
+
+For guarded execution, first inspect the explicitly approved session with
+shelli context SESSION --json. Obtain the token with shelli context SESSION,
+verify it matches the inspected identity, and retain that token for commands
+in that context. Use --expect-context TOKEN on every --shell invocation;
+also use --expect-host and --expect-user when known. Never automatically
+refresh a token on mismatch. A guard rejection (exit 125, guard_rejected=true
+in JSON) means the requested command was not executed. Investigate the
+unexpected context and ask for approval before changing execution context.
+For sudo or container transitions, use raw send only with explicit approval;
+wait for authentication and the shell prompt, inspect the new identity,
+and establish a new trusted token. After exit, verify the expected parent
+context before continuing. Leave elevated shells when finished.
+
+For new managed sessions (experimental), prefer:
+shelli create SESSION --guarded --expect-host HOST --expect-user USER --cmd 'tsh ssh -tt TARGET @SHELLI_BASH@'
+Use a user-approved target and exact expected identity. Wait for external
+authentication; run shelli context SESSION --bind --json. Only retry binding
+on the explicit not-ready error. After binding, ordinary --shell commands
+automatically enforce the stored token; explicit expectations cannot override
+it. Use context --json to inspect the last verified identity and state.
+Do not use raw send, legacy exec or clear on managed sessions. Use managed enter --sudo or --docker NAME only after explicit human authorization.
+For sudo, --fresh-auth asks sudo to ignore cached credentials; do not infer MFA.
+Use leave to return to the verified parent; context --tree shows the stack.
+Do not send passwords/OTP or use raw input. Interactive authentication input is not implemented yet. Never downgrade a managed session to bypass
+its protections. Do not treat a cached context inspection as a live probe.
+
+Managed sudo/Docker entry defaults to 30m lifetime and 10m idle. Check
+context --json or list --details for expired/uncertain states. On expiry,
+do not retry or assume the parent became active; explicitly leave only
+after authorization to change context. A child_exited quarantine may be
+recovered with context --recover --expect-context SAVED_ANCESTOR_TOKEN only
+after human review of the saved stack. Never recover a timeout or arbitrary
+mismatch by recapturing a token. Audit logs are not secret storage.
+
+For long commands in bound guarded sessions, use exec --shell --detach
+and keep the returned task ID. Inspect task status --json or task output
+and use task wait to obtain the actual exit code. A returned task ID
+only proves acceptance. Do not issue another command or transition on
+the reserved session until terminal state; use an independent session
+for parallel work. Observer timeout does not cancel the task. Unknown
+outcome is not safe to retry; inspect and recreate quarantined sessions.
+Do not use task output --raw for untrusted output. Cancellation and
+interactive task input are not implemented yet.
+
+Use task output ID --follow for live output, or exec --shell --follow to
+start and observe a guarded task. Ctrl+C detaches the observer, not the task.
+For task output JSON, track next_offset and inspect lost_bytes; the rolling
+8 MiB window can evict bytes while observers are slow. Do not assume a
+complete transcript when gaps are reported. Keep long-running monitoring
+in a dedicated session. Cancellation remains pending.
+
+For changes to Shelli itself, preserve existing regression coverage. Run
+bash tests/run-all.sh (add --race for race detection). Register every new
+integration script in tests/run_all.py. Remote/privileged tiers require
+explicit approval and configured test targets; see docs/TESTING.md.
+
+For controlled tasks, cancel by exact task ID and inspect status until the
+outcome is terminal. A cancellation request does not prove termination.
+Only reuse a controlled session after context_verified and a ready context;
+unknown means quarantine. For text use an explicitly interactive task with
+shelli_read and the current input_sequence; never send passwords or MFA
+responses. Ctrl+C in a follower only detaches the observer.
+
+The experimental machine probe validates private binary framing only; it is
+not a remote filesystem API. Do not emulate private transfers with ordinary
+exec/send, which can retain payloads in terminal history. On machine_uncertain
+close/recreate the session; local history suppression remains latched to
+prevent delayed payload leakage. External recording policies still apply.
+
+For guarded startup, prefer context SESSION --wait-ready --bind --timeout 90.
+Inspect readiness and stop_reason in context --json. Authentication hints
+are advisory; authenticate externally. Startup timeout or lost transport
+requires explicit review/recreation; never replay uncertain operations.
+
+For session replacement, inspect instance_id, use stop --expect-instance,
+wait for stopped with launcher_cleanup_pending false/absent, then create
+--guarded --replace-stopped --expect-instance with the old ID. Bind the new
+instance explicitly. Do not reuse old tokens or assume history readers are
+pinned; archives contain retained private history and must be protected.
+
+Prefer validated named profiles for reusable guarded connections. Inspect
+profile show NAME --json; create SESSION --profile NAME, then wait-ready
+--bind. Profiles are private JSON with no credentials, and session defaults
+are snapshots. Never assume profile selection authorizes sudo or Docker.
+Explicit timeouts/privilege limits override profile defaults; use the same
+instance-pinned replacement and context guards as direct creation.
+
+Use daemon doctor --json to compare client and running binary identity,
+configuration and health before any upgrade. Never force a restart merely
+because binaries differ. Restart with changed effective settings requires
+--apply-config, and disconnecting active sessions separately requires --force.
+Do not assume changing storage backend/path migrates data.
+
+Text read/exec/search escapes terminal controls by default. Use JSON for
+machine consumption and explicit --raw only when intentionally needed;
+never print raw untrusted bytes to a terminal. Inspect dropped_bytes and
+history_failed indicators before relying on history. Retained history is
+bounded and eviction is permanent; archive quota refusal does not delete
+prior archives. Use private machine payloads for binary transfer.
+
+Respect daemon operation policy and audit failure indicators. Never work
+around a policy denial with raw shell code, a different launcher or a
+new daemon. API policy is not OS authorization. Inspect configured ceilings
+and use explicitly allowed deadlines; do not bypass strict audit failures.
+Cleanup APIs remain available subject to existing ownership checks.
+
+Prefer fs stat/ls/read/checksum/download for bounded read-only remote files.
+Use explicit instance/generation and metadata version pins for related reads;
+read JSON base64 fields instead of printing raw binary. Never assume a file
+version is a snapshot or that shell path checks enforce containment. No remote
+filesystem write API is available. Use explicit authorized guarded execution
+only when required and permitted; do not bypass operation policy.
+
+Phase 7A/7B: Never self-grant
+filesystem write permission. An explicit operator grant is generation-
+pinned, short-lived, and subordinate to daemon policy. Use the private
+upload probe only for nonsensitive disposable diagnostic fixtures.
+
+Phase 7B: use fs write only under an explicit operator grant and exact
+instance/generation/context pins. Create requires --create; replacement
+requires fresh --expect-version and --expect-sha256. Reject unsupported
+metadata and paths; do not work around the denial with raw shell code.
+If OUTCOME_UNKNOWN, stop mutation, inspect the destination and possible
+stage in the original authorized context; never retry or remove an
+unverified stage automatically. No patch/delete or metadata mutation API.
+
+Raw machine transport T1 is experimental and diagnostic-only. Never run
+machine raw-probe against an active production session. It accepts only
+fixed synthetic bytes and requires --disposable. If RAW_TRANSPORT_UNCERTAIN,
+stop using the context; no further typing or fallback into an uncertain
+PTY. Destroy/recreate the disposable session. Existing fs commands remain
+on the inline backend until the new transport is validated and migrated.
+
+T2A machine stream-probe is a disposable-session diagnostic only. Do not
+send sensitive or production data. No filesystem operation uses this
+backend yet. On uncertain transport, quarantine and destroy the test session;
+never send further input or retry on the uncertain context.
+
+T2B `machine stream-probe` additionally supports `--operation hash` and `--cancel-after N` for disposable fixtures only. Cancellation is preselected, not live interruption. Worker failure can leave the foreground gate parked; never send terminal commands to a quarantined context or assume remote cleanup occurred. Existing filesystem APIs remain inline until migration is validated.
+
+T2C stream-status reports the latest bounded in-memory diagnostic operation; stream-cancel requires its exact operation ID, instance and generation. Cancellation is requested, not verified complete, until a final cancelled receipt with restored terminal is available. An uncertain armored diagnostic stops the owned local launcher; inspect metadata, do not assume remote processes exited or reuse the failed context. No automatic replay. Diagnostics remain disposable-only; filesystem APIs are still inline.
+
+T3A read-only filesystem operations may explicitly select `--backend armored-pty-v2` after validation; default remains inline-gnu. Do not silently fall back. Uncertain armored transport stops the owned local launcher; recreate and verify the context before further operations. Writes remain on the validated inline backend, require existing grants, and must not be automatically retried.
+
+T3B explicitly selectable armored fs write backend is under validation. Do not use it as a bulk transfer or bypass write grants. Same 4096-byte/0600 restrictions; uncertain outcome requires manual inspection, never replay or fallback. Inline remains default until migration validation.
+
+T4A armored staged write uses one foreground transaction helper with digest-pinned inert manifest and separate grant-controlled triggers. Keep exact pins, 4096-byte cap and existing metadata policy; inline remains default. Unknown outcome still requires manual inspection and no replay. T4A validation pending; no bulk API yet.
+
+T4B1 raises armored fs write limit to 1 MiB (32 KiB chunks); inline stays 4 KiB. Explicit context pins and grant remain required. Bulk writes have a bounded 120s maximum timeout; no automatic retry or fallback. Local API buffers file bytes; append argv can be inspected by authorized OS processes. Validation pending.
+
+T4B2 explicit armored downloads use one persistent helper after a pinned initial stat; 1 MiB cap and existing no-overwrite local publication remain. No snapshot guarantee, automatic fallback or replay on uncertainty. Local API buffers the bounded receipt. Validation pending.

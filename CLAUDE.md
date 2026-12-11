@@ -127,3 +127,17 @@ When making changes, keep documentation in sync across these files:
 | TUI behavior change | `docs/TUI.md`, CLAUDE.md |
 
 **Rule**: After any feature or architecture change, update CLAUDE.md to reflect the current state. CLAUDE.md should always accurately describe the codebase structure.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live as markdown files under `issues/` in this repo. Per-repo config: `docs/agents/issue-tracker.md`; it points at the authoritative contract seed.
+
+### Triage labels
+
+Default canonical triage roles, with no label overrides. Per-repo config: `docs/agents/triage-labels.md`; vocabulary is the `setup-skills` `triage-labels.md` contract.
+
+### Domain docs
+
+Single-context. Consumer rules: the `setup-skills` `domain.md` contract. This repo's own domain docs: `GLOSSARY.md` and `docs/adr/`.

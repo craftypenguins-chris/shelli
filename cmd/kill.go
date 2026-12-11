@@ -9,8 +9,10 @@ import (
 )
 
 var killJsonFlag bool
+var killExpectedInstance string
 
 func init() {
+	killCmd.Flags().StringVar(&killExpectedInstance,"expect-instance","","Require exact guarded session instance")
 	killCmd.Flags().BoolVar(&killJsonFlag, "json", false, "Output as JSON")
 }
 
@@ -34,9 +36,12 @@ func runKill(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("daemon: %w", err)
 	}
 
-	if err := client.Kill(name); err != nil {
-		return err
-	}
+	var err error
+	if cmd.Flags().Changed("expect-instance") {
+		if killExpectedInstance=="" { return fmt.Errorf("--expect-instance must not be empty") }
+		err=client.KillInstance(name,killExpectedInstance)
+	} else { err=client.Kill(name) }
+	if err!=nil { return err }
 
 	if killJsonFlag {
 		out := map[string]interface{}{
